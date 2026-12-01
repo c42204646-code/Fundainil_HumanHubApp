@@ -2,7 +2,7 @@
 // Only the publishable key may be present in browser source. Access token stays in memory.
 const BASE="https://wakitroyztkypiadasyh.supabase.co", KEY="sb_publishable_tqWlxKplCrx01YR7j61FJw_Gku8Tsg6";
 let accessToken=null,expiryTimer=null,authEpoch=0,projects=[],panelEpoch=0,currentLogin="";
-let inviteToken="";
+let inviteToken="",recoveryToken="";
 const loginAlias=value=>/^HH-[A-F0-9]{12}$/i.test(value)?value.toLowerCase()+"@humanhub.invalid":value;
 const displayLogin=value=>/^hh-[a-f0-9]{12}@humanhub\.invalid$/i.test(value)?value.split("@")[0].toUpperCase():value;
 const $=id=>document.getElementById(id);
@@ -268,7 +268,20 @@ $("signup-form").addEventListener("submit",async e=>{
   message((success?"Cuenta creada. ":"Cuenta creada; inicia sesión. ")+"Guarda tu usuario: "+result.username+".");
  }catch{message("No se pudo completar el registro. Contacta a gerencia antes de repetirlo.")}finally{b.disabled=!inviteToken}
 });
+$("recovery-form").addEventListener("submit",async e=>{
+ e.preventDefault();const password=$("recovery-password").value,repeat=$("recovery-repeat").value,btn=$("recovery-submit");
+ if(!recoveryToken||password!==repeat||password.length<12||new TextEncoder().encode(password).length>72){message("Las claves deben coincidir y tener al menos 12 caracteres (máximo 72 bytes).");return}
+ btn.disabled=true;
+ try{
+  const r=await fetch(BASE+"/functions/v1/humanhub-manager-recovery",{method:"POST",headers:{apikey:KEY,"Content-Type":"application/json"},body:JSON.stringify({token:recoveryToken,password}),cache:"no-store",credentials:"omit",referrerPolicy:"no-referrer",redirect:"error"});
+  if(!r.ok){message(r.status===403?"El enlace ya fue utilizado o venció. Solicita otro.":"No se pudo confirmar el cambio de clave. Solicita un nuevo enlace si el problema continúa.");return}
+  const result=await r.json();if(result.success!==true)throw Error("unconfirmed recovery");
+  recoveryToken="";$("recovery-password").value=$("recovery-repeat").value="";$("recovery").hidden=true;$("signin").hidden=false;message("Contraseña restablecida. Inicia sesión con tu usuario y nueva clave.");
+ }catch{message("No se pudo confirmar el cambio. Si el enlace ya no funciona, solicita uno nuevo.")}finally{btn.disabled=!recoveryToken}
+});
+$("cancel-recovery").onclick=()=>{recoveryToken="";$("recovery-password").value=$("recovery-repeat").value="";$("recovery").hidden=true;$("signin").hidden=false;message("")};
+const resetMatch=location.hash.match(/^#reset=([a-f0-9]{64})$/);
 const invMatch=location.hash.match(/^#inv=([a-f0-9]{64})$/);
-if(invMatch){inviteToken=invMatch[1];history.replaceState(null,"",location.pathname+location.search);$("show-signup").click()}else if(location.hash){history.replaceState(null,"",location.pathname+location.search);message("Si confirmaste tu correo anterior, inicia sesión con tu clave.")}else if(location.pathname.replace(/\/+$/,"")==="/registro"){$("show-signup").click()}
+if(resetMatch){recoveryToken=resetMatch[1];history.replaceState(null,"",location.pathname+location.search);$("signin").hidden=true;$("enrollment").hidden=true;$("recovery").hidden=false;$("recovery-password").focus()}else if(invMatch){inviteToken=invMatch[1];history.replaceState(null,"",location.pathname+location.search);$("show-signup").click()}else if(location.hash){history.replaceState(null,"",location.pathname+location.search);message("Si confirmaste tu correo anterior, inicia sesión con tu clave.")}else if(location.pathname.replace(/\/+$/,"")==="/registro"){$("show-signup").click()}
 $("logout").addEventListener("click",async()=>{const old=accessToken;reset("Sesión local cerrada.");if(old){try{await api("/auth/v1/logout","POST",undefined,old)}catch{message("Sesión local cerrada. No se pudo confirmar la revocación remota.")}}});
-window.addEventListener("pagehide",()=>{reset("")});
+window.addEventListener("pagehide",()=>{recoveryToken="";$("recovery-password").value=$("recovery-repeat").value="";$("recovery").hidden=true;reset("")});
