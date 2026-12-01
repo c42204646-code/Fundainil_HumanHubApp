@@ -1,7 +1,10 @@
 "use strict";
 // Only the publishable key may be present in browser source. Access token stays in memory.
 const BASE="https://wakitroyztkypiadasyh.supabase.co", KEY="sb_publishable_tqWlxKplCrx01YR7j61FJw_Gku8Tsg6";
-let accessToken=null,expiryTimer=null,authEpoch=0,projects=[],panelEpoch=0;
+let accessToken=null,expiryTimer=null,authEpoch=0,projects=[],panelEpoch=0,currentLogin="";
+let inviteToken="";
+const loginAlias=value=>/^HH-[A-F0-9]{12}$/i.test(value)?value.toLowerCase()+"@humanhub.invalid":value;
+const displayLogin=value=>/^hh-[a-f0-9]{12}@humanhub\.invalid$/i.test(value)?value.split("@")[0].toUpperCase():value;
 const $=id=>document.getElementById(id);
 const message=t=>{$("message").textContent=t};
 const node=(tag,t,cls)=>{const e=document.createElement(tag);if(t!=null)e.textContent=t;if(cls)e.className=cls;return e};
@@ -14,8 +17,8 @@ async function api(path,method="GET",payload,token=accessToken){
  return res.status===204?null:await res.json();
 }
 function reset(text){
- authEpoch++;panelEpoch++;phaseRegistry=[];accessToken=null;projects=[];clearTimeout(expiryTimer);
- if($("pilot-panel"))$("pilot-panel").replaceChildren();$("staff-panel").replaceChildren();$("staff-panel").hidden=true;$("enrollment").hidden=true;$("signup-password").value="";$("signup-repeat").value="";$("signup-submit").disabled=false;$("workspace").hidden=true;$("signin").hidden=false;$("projects").replaceChildren();$("catalog-content").replaceChildren();$("catalog").hidden=true;$("password").value="";$("login").disabled=false;
+ authEpoch++;panelEpoch++;phaseRegistry=[];accessToken=null;projects=[];currentLogin="";clearTimeout(expiryTimer);
+ if($("pilot-panel"))$("pilot-panel").replaceChildren();$("staff-panel").replaceChildren();$("staff-panel").hidden=true;$("enrollment").hidden=true;$("signup-password").value="";$("signup-submit").disabled=false;$("workspace").hidden=true;$("signin").hidden=false;$("projects").replaceChildren();$("catalog-content").replaceChildren();$("catalog").hidden=true;$("password").value="";$("login").disabled=false;
  message(text??"");
 }
 function renderProjects(){
@@ -60,24 +63,28 @@ async function renderStaff(metadata={}){
   const details=profile?{p_name:profile.full_name,p_specialty:profile.specialty,p_title:profile.job_title}:{p_name:metadata.hh_name,p_specialty:metadata.hh_specialty,p_title:metadata.hh_title};
   try{await rpc("hh_request_staff_access",details);if(epoch!==authEpoch)return;projects=await rpc("hh_my_access",{});if(epoch!==authEpoch)return;renderProjects();profile=(await rpc("hh_my_staff_profile",{}))[0];if(epoch!==authEpoch)return;message(projects.length?"Cuenta activa. Ya puedes ingresar a tu módulo.":"Acceso no habilitado. Contacta a gerencia.");}catch{if(epoch===authEpoch)message("No se pudo activar la cuenta. Comprueba tu perfil o contacta a gerencia.")}
  }
- if(profile){panel.append(node("h2","Mi perfil institucional"),node("p",profile.full_name+" · "+profile.specialty+" · "+profile.job_title),node("p","Estado: "+(projects.length?"Activo":profile.state==="rejected"?"Acceso rechazado":"Sin acceso activo")))}
+ if(profile){panel.append(node("h2","Mi perfil institucional"),node("p",profile.full_name+" · "+profile.job_title),node("p","Estado: "+(projects.length?"Activo":profile.state==="rejected"?"Acceso rechazado":"Sin acceso activo")))}
  else if(!projects.length){
   const form=node("form"),name=fieldControl("Nombres y apellidos","text"),specialty=fieldControl("Profesión o especialidad","text"),title=fieldControl("Cargo en FUNDAINIL","text");
   for(const [x,min,max] of [[name,3,160],[specialty,2,120],[title,2,120]]){x.e.required=true;x.e.minLength=min;x.e.maxLength=max}
   const btn=node("button","Activar mi cuenta","btn wide");btn.type="submit";
-  form.append(name.l,specialty.l,title.l,btn);panel.append(node("h2","Completa tu perfil profesional"),node("p","El acceso de campo se activa automáticamente con tu correo confirmado."),form);
+  form.append(name.l,specialty.l,title.l,btn);panel.append(node("h2","Completa tu perfil profesional"),node("p","El acceso de campo se activa automáticamente."),form);
   form.onsubmit=async e=>{e.preventDefault();btn.disabled=true;try{await rpc("hh_request_staff_access",{p_name:name.e.value,p_specialty:specialty.e.value,p_title:title.e.value});if(epoch!==authEpoch)return;projects=await rpc("hh_my_access",{});if(epoch!==authEpoch)return;renderProjects();await renderStaff();message(projects.length?"Cuenta activa.":"Sin acceso activo. Contacta a gerencia.")}catch{if(epoch===authEpoch){message("No se pudo activar la cuenta.");btn.disabled=false}}};
  }
+ if(/^HH-[A-F0-9]{12}$/.test(currentLogin)){const copyId=node("button","Copiar mi usuario","btn secondary");copyId.type="button";copyId.onclick=async()=>{try{await navigator.clipboard.writeText(currentLogin);message("Usuario copiado.")}catch{message("Tu usuario es "+currentLogin)}};panel.append(node("p","Tu usuario: "+currentLogin),copyId,node("p","Guárdalo junto con tu clave. No se envían correos de recuperación.","section-caption"))}
  if(!projects.length){const btn=node("button","Actualizar estado de acceso","btn secondary");btn.type="button";btn.onclick=async()=>{try{const fresh=await rpc("hh_my_access",{});if(epoch!==authEpoch)return;projects=fresh;renderProjects();await renderStaff()}catch{if(epoch===authEpoch)message("No se pudo consultar el estado.")}};panel.append(btn)}
  for(const p of projects.filter(x=>x.member_role==="manager"&&x.project_code==="EDUCO-SANDBOX")){
   const admin=node("section",null,"card"),out=node("div"),load=node("button","Actualizar directorio","btn secondary");load.type="button";
-  const registrationURL="https://humanhub-sandbox.vercel.app/registro",link=node("a","Abrir registro de profesionales","btn secondary"),copy=node("button","Copiar enlace para el equipo","btn");link.href=registrationURL;link.target="_blank";link.rel="noopener noreferrer";copy.type="button";copy.onclick=async()=>{try{await navigator.clipboard.writeText(registrationURL);message("Enlace de registro copiado.")}catch{message("Comparte este enlace: "+registrationURL)}};
-  const invite=node("div",null,"actions");invite.append(copy,link);
-  admin.append(node("h2","Administración de profesionales"),node("p","Las cuentas con correo confirmado se activan automáticamente como Campo. Cambia roles o suspende accesos desde este directorio; se conserva el historial."),invite,load,out);panel.append(admin);
+  let registrationURL="";
+  const issue=node("button","Generar enlace para el equipo","btn"),copy=node("button","Copiar enlace","btn secondary"),link=node("a","Abrir registro","btn secondary"),url=node("input");issue.type=copy.type="button";copy.disabled=true;link.hidden=true;link.target="_blank";link.rel="noopener noreferrer";url.readOnly=true;url.hidden=true;url.setAttribute("aria-label","Enlace privado de registro");
+  issue.onclick=async()=>{if(registrationURL&&!confirm("¿Generar otro enlace? El anterior dejará de funcionar."))return;issue.disabled=true;try{const token=await rpc("hh_issue_staff_invite",{p_project:p.project_id});if(epoch!==authEpoch)return;if(typeof token!=="string"||!/^[a-f0-9]{64}$/.test(token))throw Error("invalid invite");registrationURL="https://humanhub-sandbox.vercel.app/registro#inv="+token;url.value=registrationURL;url.hidden=false;link.href=registrationURL;link.hidden=false;copy.disabled=false;message("Enlace generado. Compártelo solo con tu equipo. Es válido durante 14 días o 20 intentos.")}catch{if(epoch===authEpoch)message("No se pudo generar el enlace.")}finally{if(epoch===authEpoch)issue.disabled=false}};
+  copy.onclick=async()=>{if(!registrationURL)return;try{await navigator.clipboard.writeText(registrationURL);message("Enlace de registro copiado.")}catch{url.select();message("Copia el enlace del campo.")}};
+  const invite=node("div",null,"actions");invite.append(issue,copy,link);
+  admin.append(node("h2","Administración de profesionales"),node("p","Genera un enlace y compártelo con todo tu equipo. Los nuevos profesionales se registran sin correo y sin aprobación. Puedes cambiar su rol o suspender su acceso."),invite,url,node("p","El enlace es válido durante 14 días y hasta 20 intentos. Generar otro invalida el anterior. No lo publiques fuera del equipo.","section-caption"),load,out);panel.append(admin);
   async function list(){load.disabled=true;try{
    const req=await rpc("hh_staff_directory",{p_project:p.project_id});if(epoch!==authEpoch)return;out.replaceChildren();
    if(!req.length){out.append(node("p","Aún no hay otros perfiles registrados."));return}
-   for(const r of req){const box=node("div",null,"card");box.append(node("h3",r.full_name),node("p",r.email),node("p",r.specialty+" · "+r.job_title),node("p",r.active?"Acceso activo":r.member_role?"Acceso suspendido":"Sin acceso activo"));
+   for(const r of req){const box=node("div",null,"card");box.append(node("h3",r.full_name),node("p","Usuario: "+displayLogin(r.email)),node("p",r.job_title),node("p",r.active?"Acceso activo":r.member_role?"Acceso suspendido":"Sin acceso activo"));
     if(["field","coordinator","monitoring"].includes(r.member_role)){
      const role=fieldControl("Perfil autorizado","select",[["field","Profesional de campo"],["coordinator","Coordinación"],["monitoring","MERA"]]);role.e.value=r.member_role;box.append(role.l);
      const controls=node("div",null,"actions");
@@ -225,36 +232,43 @@ async function openPilot(project,mode){
  }catch(e){if(alive())panel.replaceChildren(node("p","No se pudo cargar el módulo autorizado. Verifica la sesión.","notice"))}
 }
 
-$("login-form").addEventListener("submit",async e=>{
- e.preventDefault();const epoch=++authEpoch;$("login").disabled=true;message("Verificando credenciales…");
- const email=$("email").value.trim(),password=$("password").value;$("password").value="";
+async function loginAccount(login,password){
+ const epoch=++authEpoch;$("login").disabled=true;message("Verificando credenciales…");
+ const email=loginAlias(login.trim());
  try{
   const data=await api("/auth/v1/token?grant_type=password","POST",{email,password},null);
-  if(epoch!==authEpoch)return;
+  if(epoch!==authEpoch)return false;
   if(typeof data.access_token!=="string"||!data.access_token)throw Error("Invalid token");
-  accessToken=data.access_token;
+  accessToken=data.access_token;currentLogin=displayLogin(email);
   const rows=await api("/rest/v1/rpc/hh_my_access","POST",{});
-  if(epoch!==authEpoch)return;
+  if(epoch!==authEpoch)return false;
   if(!Array.isArray(rows))throw Error("Invalid access result");
   projects=rows;
-  $("signin").hidden=true;$("enrollment").hidden=true;$("workspace").hidden=false;renderProjects();message(rows.length?"Sesión autenticada.":"Cuenta autenticada. Activando tu perfil.");await renderStaff(data.user?.user_metadata??{});if(epoch!==authEpoch)return;
+  $("signin").hidden=true;$("enrollment").hidden=true;$("workspace").hidden=false;renderProjects();message(rows.length?"Sesión autenticada.":"Cuenta autenticada. Activando tu perfil.");await renderStaff(data.user?.user_metadata??{});if(epoch!==authEpoch)return false;
   const requested=({campo:"field",coordinacion:"coord",mera:"mera"})[location.pathname.split("/").filter(Boolean).pop()];if(requested){const p=projects.find(x=>x.project_code==="EDUCO-SANDBOX"&&({field:x.field_access,coord:x.coord_access,mera:x.mera_access}[requested]));if(p)await openPilot(p.project_id,requested);else message("Tu cuenta no tiene permiso para este módulo.")}
-  const duration=Math.min(15*60,Math.max(1,Number(data.expires_in)||60));expiryTimer=setTimeout(()=>reset("La sesión ha expirado. Vuelve a ingresar."),duration*1000);
- }catch(e){if(epoch===authEpoch)reset("No se pudo iniciar sesión o verificar los permisos. Revisa tus credenciales o contacta a administración.")}
-});
-$("show-signup").onclick=()=>{$("enrollment").hidden=false;$("signin").hidden=true;message("");$("signup-email").focus()};
-$("show-login").onclick=()=>{$("enrollment").hidden=true;$("signin").hidden=false;$("signup-password").value="";$("signup-repeat").value="";message("")};
+  const duration=Math.min(15*60,Math.max(1,Number(data.expires_in)||60));expiryTimer=setTimeout(()=>reset("La sesión ha expirado. Vuelve a ingresar."),duration*1000);return true;
+ }catch{if(epoch===authEpoch)reset("No se pudo iniciar sesión. Verifica tu usuario y clave.");return false}
+}
+$("login-form").addEventListener("submit",async e=>{e.preventDefault();const login=$("email").value.trim(),pass=$("password").value;$("password").value="";await loginAccount(login,pass)});
+$("show-signup").onclick=()=>{$("enrollment").hidden=false;$("signin").hidden=true;message("");$("signup-submit").disabled=!inviteToken;$("invite-help").hidden=!!inviteToken;$("signup-first").focus()};
+$("show-login").onclick=()=>{$("enrollment").hidden=true;$("signin").hidden=false;$("signup-password").value="";message("")};
+$("show-key").onclick=()=>{$("signup-password").type=$("signup-password").type==="password"?"text":"password";$("show-key").textContent=$("signup-password").type==="password"?"Mostrar clave":"Ocultar clave"};
 $("signup-form").addEventListener("submit",async e=>{
- e.preventDefault();const pass=$("signup-password").value,repeat=$("signup-repeat").value,email=$("signup-email").value.trim(),b=$("signup-submit");
- if(pass!==repeat||pass.length<12){message("Las contraseñas deben coincidir y tener al menos 12 caracteres.");return}
+ e.preventDefault();const pass=$("signup-password").value,b=$("signup-submit"),first=$("signup-first").value.trim(),last=$("signup-last").value.trim(),title=$("signup-title").value.trim();
+ if(!inviteToken){message("Abre el enlace de registro compartido por gerencia.");return}
+ if(pass.length<12||new TextEncoder().encode(pass).length>72){message("Utiliza una clave de al menos 12 caracteres (máximo 72 bytes).");return}
  b.disabled=true;
  try{
-  await api("/auth/v1/signup?redirect_to="+encodeURIComponent("https://humanhub-sandbox.vercel.app/acceso"),"POST",{email,password:pass,data:{hh_name:$("signup-name").value.trim(),hh_specialty:$("signup-specialty").value.trim(),hh_title:$("signup-title").value.trim()}},null);
-  $("signup-password").value=$("signup-repeat").value="";$("email").value=email;$("enrollment").hidden=true;$("signin").hidden=false;
-  message("Cuenta solicitada. Confirma el correo e inicia sesión; tu acceso de campo se activará automáticamente. Si no llega, usa Reenviar confirmación.");
- }catch{message("No se pudo completar el registro. La cuenta puede existir o la configuración de correo puede requerir revisión. Contacta a administración.")}finally{b.disabled=false}
+  const res=await fetch(BASE+"/functions/v1/humanhub-staff-register",{method:"POST",headers:{apikey:KEY,"Content-Type":"application/json"},body:JSON.stringify({first,last,title,password:pass,invite:inviteToken}),cache:"no-store",credentials:"omit",referrerPolicy:"no-referrer",redirect:"error"});
+  if(!res.ok){message(res.status===403?"El enlace expiró o agotó sus usos. Solicita uno nuevo a gerencia.":res.status===400?"Revisa los campos y la clave.":"No se pudo crear la cuenta. Contacta a gerencia si el inconveniente continúa.");return}
+  const result=await res.json();if(!/^HH-[A-F0-9]{12}$/.test(result.username))throw Error("invalid username");
+  $("signup-password").value="";$("email").value=result.username;$("enrollment").hidden=true;$("signin").hidden=false;
+  inviteToken="";
+  const success=await loginAccount(result.username,pass);
+  message((success?"Cuenta creada. ":"Cuenta creada; inicia sesión. ")+"Guarda tu usuario: "+result.username+".");
+ }catch{message("No se pudo completar el registro. Contacta a gerencia antes de repetirlo.")}finally{b.disabled=!inviteToken}
 });
-$("resend-confirmation").onclick=async()=>{const email=$("email").value.trim();if(!email||!$("email").checkValidity()){message("Introduce el correo de tu cuenta.");return}const b=$("resend-confirmation");b.disabled=true;try{await api("/auth/v1/resend?redirect_to="+encodeURIComponent("https://humanhub-sandbox.vercel.app/acceso"),"POST",{type:"signup",email},null);message("Solicitud de reenvío enviada. Revisa tu correo y spam.")}catch{message("No se pudo reenviar. Puede existir una restricción de envío; contacta a administración.")}finally{b.disabled=false}};
-if(location.hash){history.replaceState(null,"",location.pathname+location.search);message("Si confirmaste tu correo, inicia sesión con tu contraseña.")}else if(location.pathname.replace(/\/+$/,"")==="/registro"){$("show-signup").click()}
+const invMatch=location.hash.match(/^#inv=([a-f0-9]{64})$/);
+if(invMatch){inviteToken=invMatch[1];history.replaceState(null,"",location.pathname+location.search);$("show-signup").click()}else if(location.hash){history.replaceState(null,"",location.pathname+location.search);message("Si confirmaste tu correo anterior, inicia sesión con tu clave.")}else if(location.pathname.replace(/\/+$/,"")==="/registro"){$("show-signup").click()}
 $("logout").addEventListener("click",async()=>{const old=accessToken;reset("Sesión local cerrada.");if(old){try{await api("/auth/v1/logout","POST",undefined,old)}catch{message("Sesión local cerrada. No se pudo confirmar la revocación remota.")}}});
 window.addEventListener("pagehide",()=>{reset("")});
