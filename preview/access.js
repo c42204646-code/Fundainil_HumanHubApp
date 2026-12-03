@@ -393,7 +393,7 @@ async function hhReadFormCells(source,c,n,b1,b2,progress,alive){
 }
 function hhFormPhotoPicker(onRows,outerAlive,status){
  const box=node("section",null,"card hh-grid-picker"),input=node("input"),cam=node("input"),choose=node("button","Adjuntar planilla","btn secondary"),take=node("button","Fotografiar planilla FUNDAINIL","btn"),count=fieldControl("Número de filas con participantes","number"),first=fieldControl("Límite nombre / cédula (%)","number"),second=fieldControl("Límite cédula / edad (%)","number"),view=node("canvas"),panel=node("div"),pointInfo=node("p",null,"section-caption"),align=node("button","Ajustar las 4 esquinas","btn secondary"),run=node("button","Leer celdas y generar lista","btn wide"),discard=node("button","Quitar fotografía","btn secondary");
- let source=null,corners=[],stage=-1,revision=0,busy=false,active=true;
+ let source=null,corners=[],stage=-1,revision=0,busy=false,active=true,photoSerial=0,photoKey=0;
  for(const e of [cam,input]){e.type="file";e.accept="image/*";e.hidden=true}cam.setAttribute("capture","environment");for(const b of [choose,take,align,run,discard])b.type="button";take.onclick=()=>cam.click();choose.onclick=()=>input.click();
  count.e.min="1";count.e.max="40";count.e.step="1";count.e.value="10";for(const e of [first.e,second.e]){e.min="1";e.max="99";e.step="1";e.inputMode="numeric"}first.e.value="53";second.e.value="87";
  view.setAttribute("aria-label","Guía de filas y columnas de la planilla");view.className="hh-grid-canvas";panel.hidden=true;
@@ -423,7 +423,7 @@ function hhFormPhotoPicker(onRows,outerAlive,status){
  async function load(file){
   cam.value=input.value="";if(!file||busy||!active)return;
   if(!file.type.startsWith("image/")||file.size>15*1024*1024){status.textContent="Selecciona una imagen de hasta 15 MB.";return}
-  reset();const id=++revision,url=URL.createObjectURL(file);
+  reset();photoKey=++photoSerial;const id=++revision,url=URL.createObjectURL(file);
   try{const img=new Image();img.src=url;await img.decode();if(!outerAlive()||id!==revision||!active)return;
    if(!img.naturalWidth||!img.naturalHeight||img.naturalWidth*img.naturalHeight>50000000)throw Error("Imagen demasiado grande.");
    const scale=Math.min(1,3000/Math.max(img.naturalWidth,img.naturalHeight));source=document.createElement("canvas");source.width=Math.round(img.naturalWidth*scale);source.height=Math.round(img.naturalHeight*scale);const ctx=source.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,source.width,source.height);ctx.drawImage(img,0,0,source.width,source.height);
@@ -434,7 +434,7 @@ function hhFormPhotoPicker(onRows,outerAlive,status){
  cam.onchange=()=>load(cam.files?.[0]);input.onchange=()=>load(input.files?.[0]);
  run.onclick=async()=>{if(!valid()||busy||stage>=0)return;busy=true;const id=++revision,ref=source;for(const e of [take,choose,align,discard,count.e,first.e,second.e,run])e.disabled=true;
   try{const rows=await hhReadFormCells(ref,corners.map(x=>({...x})),num(),b1(),b2(),t=>{if(outerAlive()&&id===revision)status.textContent=t},()=>outerAlive()&&active&&id===revision);
-   if(outerAlive()&&active&&id===revision){onRows(rows);status.textContent="Se prepararon "+rows.length+" filas de la planilla. Revisa cada lectura contra su recorte original."}
+   if(outerAlive()&&active&&id===revision){onRows(rows,photoKey);status.textContent="Se prepararon "+rows.length+" filas de la planilla. Revisa cada lectura contra su recorte original."}
   }catch(err){if(outerAlive()&&id===revision)status.textContent="No se pudo completar la lectura por celdas. "+(err.message||"Intenta de nuevo.")}finally{busy=false;for(const e of [take,choose,align,discard,count.e,first.e,second.e])e.disabled=false;redraw()}
  };
  return {box,clear:reset,isBusy:()=>busy,setActive(v){active=v;if(!v)reset()}};
@@ -480,7 +480,7 @@ function nominalListCapture(reach,alive){
  }
  camera.onchange=()=>read(camera.files);gallery.onchange=()=>read(gallery.files);
  add.onclick=()=>{if(rows.length>=100){status.textContent="Máximo 100 filas por sesión.";return}rows.push({name:"",surname:"",age:null,sex:"unknown",raw:"",confidence:null});unresolved=false;render();recalc()};
- clear.onclick=reset;gridPicker=hhFormPhotoPicker(next=>{if(rows.length+next.length>100){unresolved=true;status.textContent="La lista supera 100 filas. Retira filas antes de continuar.";return}rows.push(...next);unresolved=false;render();recalc()},()=>alive()&&active,status);box.insertBefore(gridPicker.box,actions);render();
+ clear.onclick=reset;gridPicker=hhFormPhotoPicker((next,key)=>{const otherRows=rows.filter(r=>r.photoKey!==key);if(otherRows.length+next.length>100){unresolved=true;status.textContent="La lista supera 100 filas. Retira filas antes de continuar.";return}rows=[...otherRows,...next.map(r=>({...r,photoKey:key}))];unresolved=false;render();recalc()},()=>alive()&&active,status);box.insertBefore(gridPicker.box,actions);render();
  return {box,clear:reset,setActive(v){active=v;revision++;gridPicker?.setActive(v);box.hidden=!v;if(v){render();recalc()}},getRows(){if(reading||gridPicker?.isBusy())throw Error("Espera a que termine la lectura de la lista.");if(unresolved)throw Error("Repite la lectura o limpia la lista no reconocida.");if(!rows.length)return null;if(rows.some(r=>!complete(r))||!confirmed.checked)throw Error("Revisa las filas incompletas y confirma la lista antes de enviar.");const docs=rows.map(r=>(r.document??"").replace(/\D/g,"")).filter(Boolean);if(new Set(docs).size!==docs.length)throw Error("Hay cédulas repetidas. Revisa la lista; no se eliminarán registros automáticamente.");const keys=rows.map(r=>(r.name+" "+r.surname).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/\s+/g," ").trim()+"|"+r.age);if(new Set(keys).size!==keys.length)throw Error("Hay coincidencias de nombre y edad. Revisa si la lista contiene registros duplicados antes de continuar.");reach.fill(rows);return null},scopeChanged(){}};
 }
 function codedListCapture(project,reach,getScope,alive,canSave){
