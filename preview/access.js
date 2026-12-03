@@ -481,9 +481,21 @@ function hhParseAIImport(text){
   return {name,surname:"",document:doc,age,sex:sex==="F"?"female":sex==="M"?"male":"unknown",sourceRow:i+1,aiReview:r.revisar===true||!name||age===null,raw:"",confidence:null};
  });
 }
+async function hhQwenRequest(payload){
+ if(!accessToken)throw Error("session");
+ const r=await fetch(BASE+"/functions/v1/humanhub-qwen-pilot",{method:"POST",headers:{apikey:KEY,Authorization:"Bearer "+accessToken,"Content-Type":"application/json"},body:JSON.stringify(payload),cache:"no-store",credentials:"omit",referrerPolicy:"no-referrer",redirect:"error"});
+ const b=await r.json().catch(()=>({error:"unavailable"}));if(!r.ok){const e=Error(b.error||"unavailable");e.remaining=b.remaining;throw e}return b
+}
+async function hhQwenImage(file){
+ if(!file||!file.type.startsWith("image/")||file.size>15*1024*1024)throw Error("image");
+ const url=URL.createObjectURL(file);try{const img=new Image();img.src=url;await img.decode();if(!img.naturalWidth||!img.naturalHeight||img.naturalWidth*img.naturalHeight>50000000)throw Error("image");
+ const scale=Math.min(1,2200/Math.max(img.naturalWidth,img.naturalHeight)),c=document.createElement("canvas");c.width=Math.max(1,Math.round(img.naturalWidth*scale));c.height=Math.max(1,Math.round(img.naturalHeight*scale));const ctx=c.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(img,0,0,c.width,c.height);
+ try{for(const q of [.88,.74,.60]){const data=c.toDataURL("image/jpeg",q);if(data.length<=2800000)return data}throw Error("image")}finally{c.width=c.height=1}
+ }finally{URL.revokeObjectURL(url)}
+}
 function nominalListCapture(reach,alive){
  const box=node("section",null,"card"),status=node("p",null,"status"),table=node("div"),summary=node("p",null,"reach-total"),camera=node("input"),gallery=node("input"),confirmation=node("label",null,"check"),confirmed=node("input"),add=node("button","Añadir participante","btn secondary"),clear=node("button","Limpiar lista","btn secondary");
- let rows=[],reading=false,revision=0,active=true,unresolved=false,gridPicker=null;
+ let rows=[],reading=false,revision=0,active=true,unresolved=false,gridPicker=null,qwenBusy=false,qwenReset=()=>{};
  for(const e of [camera,gallery]){e.type="file";e.accept="image/*";e.hidden=true}camera.setAttribute("capture","environment");gallery.multiple=true;
  confirmed.type="checkbox";confirmation.append(confirmed,document.createTextNode(" Confirmo que revisé cada fila y que esta lista de ensayo no contiene datos reales."));
  add.type=clear.type="button";const actions=node("div",null,"actions");
@@ -498,11 +510,27 @@ function nominalListCapture(reach,alive){
  const openChat=node("a","Abrir ChatGPT en otra pestaña","btn secondary");openChat.href="https://chatgpt.com/";openChat.target="_blank";openChat.rel="noopener noreferrer";aiActions.append(openChat);
  aiBox.append(node("h3","Método recomendado: importar lista desde ChatGPT"),node("p","1. Copia las instrucciones. 2. En ChatGPT, adjunta una planilla de ensayo con datos inventados. 3. Copia el resultado JSON y pégalo aquí. 4. Pulsa Importar lista. HumanHub no analiza la fotografía mediante ChatGPT directamente; este método no realiza llamadas de API.","section-caption"),aiActions,promptDetails,aiFile,aiText.l,aiApply,aiStatus);
  box.insertBefore(aiBox,actions);
+ if(projects.some(p=>p.project_code==="EDUCO-SANDBOX"&&p.member_role==="manager")){
+  const qb=node("section",null,"card"),state=node("p","Comprueba la conexión antes de procesar.","status"),quota=node("p","Cuota de HumanHub: hasta 50 intentos en 24 horas.","reach-total"),check=node("button","Comprobar conexión Qwen","btn secondary"),take=node("button","Tomar foto con Qwen","btn"),choose=node("button","Adjuntar planilla de ensayo","btn secondary"),cameraAI=node("input"),fileAI=node("input"),confirmAI=node("input"),attest=node("label",null,"check"),buttons=node("div",null,"actions");let ready=false;
+  for(const e of [cameraAI,fileAI]){e.type="file";e.accept="image/*";e.hidden=true}cameraAI.setAttribute("capture","environment");for(const e of [check,take,choose])e.type="button";take.disabled=choose.disabled=true;confirmAI.type="checkbox";attest.append(confirmAI,document.createTextNode(" Confirmo que la fotografía contiene exclusivamente datos inventados. Autorizo enviarla a OpenRouter para probar Qwen."));
+  buttons.append(check,take,choose);qb.append(node("h3","IA visual Qwen · Prueba de gerencia"),node("p","Una foto → una solicitud. Solo documentos de ensayo, nunca nombres, cédulas o fotografías reales de beneficiarios. Se envía la imagen al proveedor externo; no se guarda en HumanHub. Los datos extraídos necesitan revisión.","notice"),quota,attest,buttons,cameraAI,fileAI,state);box.insertBefore(qb,aiBox);
+  const sync=()=>{take.disabled=choose.disabled=!ready||!confirmAI.checked||qwenBusy};
+  confirmAI.onchange=sync;qwenReset=()=>{confirmAI.checked=false;cameraAI.value=fileAI.value="";sync()};
+  const labels={not_configured:"Falta configurar la clave API en Supabase.",invalid_key:"La clave de OpenRouter no fue aceptada.",no_free_model:"Qwen gratuito no está disponible o cambió de tarifa. No se envió la foto.",provider_unavailable:"No hay un proveedor gratuito que cumpla las condiciones o está saturado. No se usará un modelo de pago.",provider_limit:"OpenRouter alcanzó su cuota o capacidad.",quota:"Límite de solicitudes alcanzado.",invalid_result:"Qwen devolvió un resultado que no se pudo validar.",incomplete:"Respuesta incompleta o no válida.",image:"Imagen no admitida o demasiado grande.",session:"Vuelve a iniciar sesión.",manager:"Solo gerencia puede realizar esta prueba.",unavailable:"No se pudo conectar al servicio."};
+  function showQuota(r){if(Number.isInteger(r.remaining))quota.textContent="Intentos disponibles en HumanHub: "+r.remaining+" / 50 (últimas 24 horas)."}
+  check.onclick=async()=>{check.disabled=true;try{const r=await hhQwenRequest({action:"status"});if(!alive()||!active)return;ready=r.configured===true;showQuota(r);state.textContent=ready?"Clave configurada. Falta probar la disponibilidad y lectura de Qwen con una planilla de ensayo.":"Falta configurar OPENROUTER_API_KEY en Supabase → Edge Functions → Secrets."}catch(e){ready=false;state.textContent=labels[e.message]||labels.unavailable}finally{check.disabled=false;sync()}};
+  async function process(file){cameraAI.value=fileAI.value="";if(!file||!ready||!confirmAI.checked||qwenBusy||reading||gridPicker?.isBusy()||!active)return;if(rows.length&&!confirm("¿Sustituir la lista actual por los resultados de Qwen?"))return;
+   qwenBusy=true;const generation=++revision;sync();check.disabled=true;state.textContent="Preparando fotografía de ensayo…";confirmed.checked=false;
+   try{const image=await hhQwenImage(file);if(!alive()||!active||generation!==revision)return;state.textContent="Qwen está interpretando la planilla…";const r=await hhQwenRequest({action:"recognize",synthetic:true,image});if(!alive()||!active||generation!==revision)return;showQuota(r);const next=hhParseAIImport(JSON.stringify(r.list));rows=next;unresolved=false;render();recalc();state.textContent=next.length+" filas extraídas. Verifica los nombres y edades con la planilla y confirma la lista."}
+   catch(e){if(alive()&&active&&generation===revision){showQuota(e);state.textContent=labels[e.message]||"No se pudo procesar la lista. No se utilizará ningún modelo de pago."}}finally{qwenBusy=false;check.disabled=false;confirmAI.checked=false;sync()}
+  }
+  take.onclick=()=>cameraAI.click();choose.onclick=()=>fileAI.click();cameraAI.onchange=()=>process(cameraAI.files?.[0]);fileAI.onchange=()=>process(fileAI.files?.[0]);
+ }
  aiCopy.onclick=async()=>{try{await navigator.clipboard.writeText(HH_IMPORT_PROMPT);aiStatus.textContent="Instrucciones copiadas. Pégalas en ChatGPT junto con tu planilla de ensayo."}catch{promptDetails.open=true;promptText.focus();promptText.select();aiStatus.textContent="Selecciona y copia las instrucciones."}};
- aiSample.onclick=()=>{if(reading||gridPicker?.isBusy()){aiStatus.textContent="Finaliza primero el reconocimiento.";return}if(rows.length&&!confirm("¿Sustituir las filas actuales por diez participantes de ensayo?"))return;reset();aiText.e.value=HH_IMPORT_SAMPLE;applyImport(true)};
+ aiSample.onclick=()=>{if(qwenBusy||reading||gridPicker?.isBusy()){aiStatus.textContent="Finaliza primero el reconocimiento.";return}if(rows.length&&!confirm("¿Sustituir las filas actuales por diez participantes de ensayo?"))return;reset();aiText.e.value=HH_IMPORT_SAMPLE;applyImport(true)};
  aiAttach.onclick=()=>aiFile.click();
  aiFile.onchange=async()=>{const file=aiFile.files?.[0];aiFile.value="";if(!file)return;if(file.size>70000){aiStatus.textContent="El archivo supera 70 KB.";return}try{const value=await file.text();if(alive()&&active)aiText.e.value=value}catch{aiStatus.textContent="No se pudo abrir el archivo."}};
- function applyImport(replace=false){if(reading||gridPicker?.isBusy()){aiStatus.textContent="Finaliza primero el reconocimiento de la fotografía.";return}try{
+ function applyImport(replace=false){if(qwenBusy||reading||gridPicker?.isBusy()){aiStatus.textContent="Finaliza primero el reconocimiento de la fotografía.";return}try{
   const next=hhParseAIImport(aiText.e.value);if((replace?0:rows.length)+next.length>100)throw Error("Máximo 100 filas por sesión.");
   if(rows.length&&!replace&&!confirm("¿Añadir esta lista a las filas existentes? Para sustituirlas, limpia primero la lista."))return;
   if(replace)rows=[];rows.push(...next);unresolved=false;render();recalc();aiText.e.value="";aiStatus.textContent=next.length+" filas importadas; "+next.filter(r=>r.aiReview).length+" requieren revisión especial. Confirma la lista antes de enviar.";
@@ -525,7 +553,7 @@ function nominalListCapture(reach,alive){
   }
   if(!rows.length)table.append(node("p","Todavía no hay participantes en la lista.","section-caption"));
  }
- function reset(){revision++;gridPicker?.clear();aiText.e.value="";aiStatus.textContent="";aiFile.value="";rows=[];unresolved=false;confirmed.checked=false;status.textContent="";camera.value=gallery.value="";render();recalc()}
+ function reset(){revision++;qwenReset();gridPicker?.clear();aiText.e.value="";aiStatus.textContent="";aiFile.value="";rows=[];unresolved=false;confirmed.checked=false;status.textContent="";camera.value=gallery.value="";render();recalc()}
  async function read(files){
   const batch=Array.from(files);camera.value=gallery.value="";if(!batch.length||reading||!active)return;
   if(batch.length>10){status.textContent="Máximo 10 fotos por carga.";return}
@@ -543,7 +571,7 @@ function nominalListCapture(reach,alive){
  add.onclick=()=>{if(rows.length>=100){status.textContent="Máximo 100 filas por sesión.";return}rows.push({name:"",surname:"",age:null,sex:"unknown",raw:"",confidence:null});unresolved=false;render();recalc()};
  clear.onclick=reset;gridPicker=hhFormPhotoPicker((next,key)=>{const otherRows=rows.filter(r=>r.photoKey!==key);if(otherRows.length+next.length>100){unresolved=true;status.textContent="La lista supera 100 filas. Retira filas antes de continuar.";return}rows=[...otherRows,...next.map(r=>({...r,photoKey:key}))];unresolved=false;render();recalc()},()=>alive()&&active,status);const legacy=node("details",null,"card");legacy.append(node("summary","Método alternativo: cámara y OCR local (Tesseract)"),node("p","Lectura experimental. No usa ChatGPT y puede fallar con escritura manuscrita. Si los campos quedan vacíos, utiliza la importación de IA o corrígelos manualmente.","notice"),gridPicker.box,camBtn,galBtn);box.insertBefore(legacy,actions);
  const showCounts=node("button","Ver cuadro de beneficiarios","btn secondary");showCounts.type="button";showCounts.onclick=()=>reach.section.scrollIntoView({block:"start",behavior:"smooth"});actions.append(showCounts);render();
- return {box,clear:reset,setActive(v){active=v;revision++;gridPicker?.setActive(v);box.hidden=!v;if(v){render();recalc()}},getRows(){if(reading||gridPicker?.isBusy())throw Error("Espera a que termine la lectura de la lista.");if(unresolved)throw Error("Repite la lectura o limpia la lista no reconocida.");if(!rows.length)return null;if(rows.some(r=>!complete(r))||!confirmed.checked)throw Error("Revisa las filas incompletas y confirma la lista antes de enviar.");const docs=rows.map(r=>(r.document??"").replace(/\D/g,"")).filter(Boolean);if(new Set(docs).size!==docs.length)throw Error("Hay cédulas repetidas. Revisa la lista; no se eliminarán registros automáticamente.");const keys=rows.map(r=>(r.name+" "+r.surname).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/\s+/g," ").trim()+"|"+r.age);if(new Set(keys).size!==keys.length)throw Error("Hay coincidencias de nombre y edad. Revisa si la lista contiene registros duplicados antes de continuar.");reach.fill(rows);return null},scopeChanged(){}};
+ return {box,clear:reset,setActive(v){active=v;revision++;gridPicker?.setActive(v);box.hidden=!v;if(v){render();recalc()}},getRows(){if(qwenBusy||reading||gridPicker?.isBusy())throw Error("Espera a que termine la lectura de la lista.");if(unresolved)throw Error("Repite la lectura o limpia la lista no reconocida.");if(!rows.length)return null;if(rows.some(r=>!complete(r))||!confirmed.checked)throw Error("Revisa las filas incompletas y confirma la lista antes de enviar.");const docs=rows.map(r=>(r.document??"").replace(/\D/g,"")).filter(Boolean);if(new Set(docs).size!==docs.length)throw Error("Hay cédulas repetidas. Revisa la lista; no se eliminarán registros automáticamente.");const keys=rows.map(r=>(r.name+" "+r.surname).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/\s+/g," ").trim()+"|"+r.age);if(new Set(keys).size!==keys.length)throw Error("Hay coincidencias de nombre y edad. Revisa si la lista contiene registros duplicados antes de continuar.");reach.fill(rows);return null},scopeChanged(){}};
 }
 function codedListCapture(project,reach,getScope,alive,canSave){
  const box=node("section",null,"card"),input=node("input"),status=node("p",null,"status"),area=fieldControl("Texto transcrito o revisión manual","textarea"),result=node("div");
