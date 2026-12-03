@@ -1,6 +1,6 @@
 {
   "framework": null,
-  "installCommand": "echo HumanHub static preview",
+  "installCommand": "npm install --no-save --no-audit --no-fund --ignore-scripts tesseract.js@6.0.1 tesseract.js-core@6.1.2 @tesseract.js-data/spa@1.0.0 jspdf@4.2.1",
   "buildCommand": "node scripts/build-sandbox.mjs",
   "outputDirectory": "sandbox-dist",
   "rewrites": [
@@ -47,7 +47,7 @@
         },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https://static.wixstatic.com; connect-src https://wakitroyztkypiadasyh.supabase.co; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
+          "value": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data: blob: https://static.wixstatic.com; connect-src 'self' https://wakitroyztkypiadasyh.supabase.co; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
         }
       ]
     },
@@ -71,6 +71,15 @@
     },
     {
       "source": "/registro",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
+        }
+      ]
+    },
+    {
+      "source": "/intelligence/access.js",
       "headers": [
         {
           "key": "Cache-Control",
