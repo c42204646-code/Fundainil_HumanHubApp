@@ -17,7 +17,7 @@ async function api(path,method="GET",payload,token=accessToken){
  return res.status===204?null:await res.json();
 }
 function reset(text){
- authEpoch++;panelEpoch++;phaseRegistry=[];accessToken=null;projects=[];currentLogin="";clearTimeout(expiryTimer);
+ authEpoch++;panelEpoch++;$("workspace").classList.remove("module-active");phaseRegistry=[];accessToken=null;projects=[];currentLogin="";clearTimeout(expiryTimer);
  if($("pilot-panel"))$("pilot-panel").replaceChildren();$("staff-panel").replaceChildren();$("staff-panel").hidden=true;$("enrollment").hidden=true;$("signup-password").value="";$("signup-submit").disabled=false;$("workspace").hidden=true;$("signin").hidden=false;$("projects").replaceChildren();$("catalog-content").replaceChildren();$("catalog").hidden=true;$("password").value="";$("login").disabled=false;
  message(text??"");
 }
@@ -216,13 +216,13 @@ function localListCapture(){
 async function openPilot(project,mode){
  const epoch=authEpoch,pe=++panelEpoch,panel=$("pilot-panel");if(!accessToken)return;
  const alive=()=>epoch===authEpoch&&pe===panelEpoch&&!!accessToken;
- panel.replaceChildren(node("p","Cargando módulo…","status"));$("catalog").hidden=true;
+ $("workspace").classList.add("module-active");panel.replaceChildren(node("p","Cargando módulo…","status"));$("catalog").hidden=true;
  try{
   const access=await rpc("hh_my_access",{});if(!alive())return;
   const member=access.find(p=>p.project_id===project&&p.project_code==="EDUCO-SANDBOX");
   if(!member||!({field:member.field_access,coord:member.coord_access,mera:member.mera_access}[mode])){panel.replaceChildren(node("p","No tienes acceso activo a este módulo.","notice"));return}
   const phaseRows=await rpc("hh_project_phases",{p_project:project});if(!alive())return;phaseRegistry=Array.isArray(phaseRows)?phaseRows:[];
-  const section=node("section",null,"card"),output=node("div"),status=node("p",null,"status");const nav=node("nav",null,"scope no-print");for(const [key,label,allowed] of [["field","Reporte de campo",member.field_access],["coord","Coordinación",member.coord_access],["mera","MERA",member.mera_access]]){if(!allowed)continue;const b=node("button",label,key===mode?"btn":"btn secondary");b.type="button";b.onclick=()=>openPilot(project,key);nav.append(b)}section.append(nav);
+  const section=node("section",null,"card"),output=node("div"),status=node("p",null,"status");const nav=node("nav",null,"scope no-print");for(const [key,label,allowed] of [["field","Reporte de campo",member.field_access],["coord","Coordinación",member.coord_access],["mera","MERA",member.mera_access]]){if(!allowed)continue;const b=node("button",label,key===mode?"btn":"btn secondary");b.type="button";b.onclick=()=>openPilot(project,key);nav.append(b)}const back=node("button","← Volver a módulos","btn secondary no-print");back.type="button";back.onclick=()=>{panelEpoch++;panel.replaceChildren();$("workspace").classList.remove("module-active");$("projects").scrollIntoView({block:"start",behavior:"smooth"})};section.append(back,nav);
   section.append(node("h1",({field:"Reporte de campo",coord:"Centro de coordinación",mera:"MERA | Seguimiento de resultados"})[mode]),node("p",({field:"Registro y envío de actividades a revisión",coord:"Supervisión de actividades y resultados",mera:"Sesiones validadas por período y acumulado"})[mode],"muted"),node("p","Validación operativa: utiliza registros simulados. El padrón de beneficiarios y las metas contractuales aún no están integrados. No introduzcas datos personales de participantes ni imágenes identificables.","notice"));
   panel.replaceChildren(section);
   let reportFilter=null;
@@ -246,7 +246,7 @@ async function openPilot(project,mode){
     }else ctl.textContent=r.own_report?"Reporte propio":"Sin acción disponible";
     return [r.day,r.program_code,r.logical_code,projectPhase(r.phase),({review:"Pendiente",validated:"Validado",returned:"Devuelto"})[r.state]??r.state,detail,ctl];
    });
-   output.append(dataTable(["Fecha","Programa","Actividad","Fase","Estado","Detalle","Acción"],rows));
+   const headers=["Fecha","Programa","Actividad","Fase","Estado","Detalle","Acción"],reportTable=dataTable(headers,rows);reportTable.classList.add("activity-report-table");for(const tr of reportTable.querySelectorAll(":scope > table > tbody > tr"))Array.from(tr.children).forEach((td,i)=>td.setAttribute("data-label",headers[i]||""));output.append(reportTable);
   }
   if(mode==="field"){
    const opts=await rpc("hh_pilot_options",{p_project:project});if(!alive())return;
