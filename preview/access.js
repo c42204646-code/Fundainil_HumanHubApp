@@ -465,6 +465,22 @@ function hhFormPhotoPicker(onRows,outerAlive,status){
  };
  return {box,clear:reset,isBusy:()=>busy,setActive(v){active=v;if(!v)reset()}};
 }
+const HH_IMPORT_PROMPT='Analiza esta planilla de ENSAYO con datos inventados. Devuelve exclusivamente JSON válido, sin Markdown, con estructura {"version":1,"participantes":[{"nombre_apellido":"Nombre de ensayo","cedula":null,"edad":11,"sexo":null,"revisar":false}]}. Una fila por participante visible, en el orden original. Transcribe nombre y apellido juntos exactamente como aparecen. Usa null para datos ausentes o ilegibles; no inventes ni completes información. Cédula: solo identificador de ensayo, como texto de dígitos. Edad: número entero de 0 a 120 o null. Sexo: "F", "M" o null, exclusivamente si consta de forma explícita. Marca revisar:true si hay cualquier duda. No incluyas filas vacías, encabezados, firmas ni observaciones. No deduzcas sexo por el nombre. No incluyas datos reales, fotos identificables ni documentos de identidad auténticos.';
+const HH_IMPORT_SAMPLE='{"version":1,"participantes":[{"nombre_apellido":"Persona Ensayo Uno","cedula":"00000001","edad":11,"sexo":null,"revisar":false},{"nombre_apellido":"Persona Ensayo Dos","cedula":"00000002","edad":67,"sexo":"F","revisar":false}]}';
+function hhParseAIImport(text){
+ if(typeof text!=="string"||text.length>70000)throw Error("Archivo o texto demasiado grande (máximo 70.000 caracteres).");
+ let clean=text.trim().replace(/^\uFEFF/,"");const fence=clean.match(/^```(?:json)?\s*\n([\s\S]*?)\n```$/i);if(fence)clean=fence[1].trim();
+ let data;try{data=JSON.parse(clean)}catch{throw Error("El resultado debe ser JSON válido. Copia únicamente la respuesta estructurada.")}
+ if(!data||typeof data!=="object"||Array.isArray(data)||data.version!==1||Object.keys(data).some(k=>!["version","participantes"].includes(k))||!Array.isArray(data.participantes)||data.participantes.length<1||data.participantes.length>100)throw Error("Formato incorrecto: versión 1 y entre 1 y 100 participantes.");
+ const str=(v,max)=>v===null||v===undefined?"":typeof v==="string"&&v.length<=max&&!/[\u0000-\u001f\u007f]/.test(v)?v.trim():null;
+ return data.participantes.map((r,i)=>{
+  const bad=()=>{throw Error("Fila "+(i+1)+": revisa el formato de nombre, cédula, edad, sexo o revisar.")};
+  if(!r||typeof r!=="object"||Array.isArray(r)||Object.keys(r).some(k=>!["nombre_apellido","cedula","edad","sexo","revisar"].includes(k)))bad();
+  const name=str(r.nombre_apellido,120),doc=str(r.cedula,18),age=r.edad??null,sex=r.sexo??null;
+  if(name===null||doc===null||(doc&&!/^[0-9]{1,12}$/.test(doc))||(age!==null&&(!Number.isInteger(age)||age<0||age>120))||![null,"F","M"].includes(sex)||(r.revisar!==undefined&&typeof r.revisar!=="boolean"))bad();
+  return {name,surname:"",document:doc,age,sex:sex==="F"?"female":sex==="M"?"male":"unknown",sourceRow:i+1,aiReview:r.revisar===true||!name||age===null,raw:"",confidence:null};
+ });
+}
 function nominalListCapture(reach,alive){
  const box=node("section",null,"card"),status=node("p",null,"status"),table=node("div"),summary=node("p",null,"reach-total"),camera=node("input"),gallery=node("input"),confirmation=node("label",null,"check"),confirmed=node("input"),add=node("button","Añadir participante","btn secondary"),clear=node("button","Limpiar lista","btn secondary");
  let rows=[],reading=false,revision=0,active=true,unresolved=false,gridPicker=null;
@@ -474,6 +490,22 @@ function nominalListCapture(reach,alive){
  function pick(label,inp){const b=node("button",label,"btn");b.type="button";b.onclick=()=>inp.click();actions.append(b);return b}
  const camBtn=pick("Tomar foto de la lista",camera),galBtn=pick("Adjuntar listas",gallery);actions.append(add,clear);
  box.append(node("h3","Lista de participantes · Nombre, apellido, cédula y edad"),node("p","Usa únicamente nombres inventados durante la validación. Las fotos, nombres y cédulas se mantienen en la memoria de este dispositivo; no se envían a Supabase ni se incorporan al PDF. Las cantidades sí se guardan.","section-caption"),actions,camera,gallery,status,summary,table,confirmation,node("p","Si no aparece sexo en la lista, queda sin informar. Selecciónalo solo si el dato está disponible. La recurrencia nominal aún no está habilitada.","section-caption"));
+ const aiBox=node("section",null,"card"),aiText=fieldControl("Pegar resultado JSON de ChatGPT","textarea"),aiStatus=node("p",null,"status"),aiFile=node("input"),aiApply=node("button","Importar lista y calcular cantidades","btn wide"),aiCopy=node("button","Copiar instrucciones para ChatGPT","btn secondary"),aiSample=node("button","Cargar ejemplo inventado","btn secondary"),aiAttach=node("button","Abrir archivo JSON","btn secondary");
+ aiText.e.maxLength=70000;aiText.e.placeholder='{"version":1,"participantes":[...]}';aiFile.type="file";aiFile.accept=".json,application/json";aiFile.hidden=true;
+ for(const b of [aiApply,aiCopy,aiSample,aiAttach])b.type="button";
+ const aiActions=node("div",null,"actions");aiActions.append(aiCopy,aiSample,aiAttach);
+ const promptDetails=node("details"),promptText=node("textarea");promptText.value=HH_IMPORT_PROMPT;promptText.readOnly=true;promptText.setAttribute("aria-label","Instrucciones para copiar a ChatGPT");promptDetails.append(node("summary","Ver instrucciones para ChatGPT"),promptText);
+ aiBox.append(node("h3","Importar lista procesada con IA"),node("p","Sin llamadas a API ni cargos de reconocimiento dentro de HumanHub. Usa una planilla con datos inventados, analízala en ChatGPT por separado y pega aquí el resultado. No envíes listas nominales reales al servicio durante esta prueba.","section-caption"),aiActions,promptDetails,aiFile,aiText.l,aiApply,aiStatus);
+ box.insertBefore(aiBox,actions);
+ aiCopy.onclick=async()=>{try{await navigator.clipboard.writeText(HH_IMPORT_PROMPT);aiStatus.textContent="Instrucciones copiadas. Pégalas en ChatGPT junto con tu planilla de ensayo."}catch{promptDetails.open=true;promptText.focus();promptText.select();aiStatus.textContent="Selecciona y copia las instrucciones."}};
+ aiSample.onclick=()=>{aiText.e.value=HH_IMPORT_SAMPLE;aiStatus.textContent="Ejemplo de dos participantes cargado. Pulsa Importar lista."};
+ aiAttach.onclick=()=>aiFile.click();
+ aiFile.onchange=async()=>{const file=aiFile.files?.[0];aiFile.value="";if(!file)return;if(file.size>70000){aiStatus.textContent="El archivo supera 70 KB.";return}try{const value=await file.text();if(alive()&&active)aiText.e.value=value}catch{aiStatus.textContent="No se pudo abrir el archivo."}};
+ aiApply.onclick=()=>{if(reading||gridPicker?.isBusy()){aiStatus.textContent="Finaliza primero el reconocimiento de la fotografía.";return}try{
+  const next=hhParseAIImport(aiText.e.value);if(rows.length+next.length>100)throw Error("Máximo 100 filas por sesión.");
+  if(rows.length&&!confirm("¿Añadir esta lista a las filas existentes? Para sustituirlas, limpia primero la lista."))return;
+  rows.push(...next);unresolved=false;render();recalc();aiText.e.value="";aiStatus.textContent=next.length+" filas importadas; "+next.filter(r=>r.aiReview).length+" requieren revisión especial. Confirma la lista antes de enviar.";
+ }catch(e){aiStatus.textContent=e.message||"No se pudo importar la lista."}};
  const validAge=r=>Number.isInteger(r.age)&&r.age>=0&&r.age<=120;
  const complete=r=>!!r.name.trim()&&(r.sourceRow!=null||!!r.surname.trim())&&validAge(r);
  function recalc(){const eligible=rows.filter(complete),aged=rows.filter(validAge);reach.fill(aged);summary.textContent=aged.length+" edades contabilizadas · "+eligible.length+" filas completas · "+(rows.length-eligible.length)+" filas por revisar";confirmed.checked=false}
@@ -482,7 +514,7 @@ function nominalListCapture(reach,alive){
   for(const [i,r] of rows.entries()){
    const card=node("section",null,"card"),header=node("div",null,"actions"),label=node("strong","Participante "+(i+1)),remove=node("button","Quitar fila","btn secondary"),fields=node("div",null,"grid"),name=fieldControl(r.sourceRow!=null?"Nombre y apellido (como figura en la planilla)":"Nombre","text"),surname=fieldControl("Apellido","text"),doc=fieldControl("Cédula (opcional, solo revisión local)","text"),age=fieldControl("Edad","number"),sex=fieldControl("Sexo","select",[["unknown","Sin informar"],["female","Femenino"],["male","Masculino"]]),state=node("p",null,"section-caption");
    remove.type="button";remove.onclick=()=>{rows.splice(i,1);render();recalc()};header.append(label,remove);name.e.value=r.name;surname.e.value=r.surname;doc.e.value=r.document??"";doc.e.maxLength=18;doc.e.inputMode="numeric";name.e.maxLength=surname.e.maxLength=120;age.e.min="0";age.e.max="120";age.e.step="1";age.e.inputMode="numeric";age.e.value=r.age??"";sex.e.value=r.sex;
-   function describe(){state.textContent=complete(r)?"Fila completa · verificar con la lista original":"Fila incompleta · revisa el nombre y la edad";if((r.confidence!=null&&r.confidence<65)||(r.ageConfidence!=null&&r.ageConfidence<65))state.textContent+=" · lectura de baja confianza"}
+   function describe(){state.textContent=complete(r)?"Fila completa · verificar con la lista original":"Fila incompleta · revisa el nombre y la edad";if(r.aiReview)state.textContent+=" · IA indicó dato dudoso; cotejar";if((r.confidence!=null&&r.confidence<65)||(r.ageConfidence!=null&&r.ageConfidence<65))state.textContent+=" · lectura de baja confianza"}
    function edit(){r.name=name.e.value;r.surname=surname.e.value;r.document=doc.e.value;r.age=age.e.value===""?null:Number(age.e.value);r.sex=sex.e.value;describe();recalc()}
    for(const e of [name.e,surname.e,doc.e,age.e])e.addEventListener("input",edit);sex.e.addEventListener("change",edit);fields.append(name.l);if(r.sourceRow==null)fields.append(surname.l);if(r.sourceRow!=null)fields.append(doc.l);fields.append(age.l,sex.l);describe();card.append(header,fields,state);
    if(r.cellPreviews?.length){const d=node("details"),pics=node("div",null,"hh-cell-previews");d.append(node("summary","Comparar con las celdas originales"));for(const cell of r.cellPreviews){const fig=node("figure"),im=node("img");im.src=cell.url;im.alt=({name:"Nombre y apellido",document:"Cédula",age:"Edad"})[cell.kind];fig.append(im,node("figcaption",im.alt));pics.append(fig)}d.append(pics);if(!complete(r)||r.confidence<65||r.ageConfidence<65)d.open=true;card.append(d)}
@@ -490,7 +522,7 @@ function nominalListCapture(reach,alive){
   }
   if(!rows.length)table.append(node("p","Todavía no hay participantes en la lista.","section-caption"));
  }
- function reset(){revision++;gridPicker?.clear();rows=[];unresolved=false;confirmed.checked=false;status.textContent="";camera.value=gallery.value="";render();recalc()}
+ function reset(){revision++;gridPicker?.clear();aiText.e.value="";aiStatus.textContent="";aiFile.value="";rows=[];unresolved=false;confirmed.checked=false;status.textContent="";camera.value=gallery.value="";render();recalc()}
  async function read(files){
   const batch=Array.from(files);camera.value=gallery.value="";if(!batch.length||reading||!active)return;
   if(batch.length>10){status.textContent="Máximo 10 fotos por carga.";return}
