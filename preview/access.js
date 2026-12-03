@@ -338,6 +338,28 @@ function hhGridValid(c,n,b1,b2){
  if(c.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y)||p.x<0||p.x>1||p.y<0||p.y>1))return false;
  return c[1].x-c[0].x>.15&&c[3].x-c[2].x>.15&&c[2].y-c[0].y>.06&&c[3].y-c[1].y>.06;
 }
+// Snap each horizontal boundary to the printed line near its expected position.
+// This keeps progressively displaced rows from cutting handwriting.
+function hhDetectRows(source,c,n){
+ const sw=source.width,sh=source.height,px=source.hhPixels??(source.hhPixels=source.getContext("2d").getImageData(0,0,sw,sh).data);
+ const gray=(u,v)=>{const p=hhGridPoint(c,u,v),x=Math.round(p.x*(sw-1)),y=Math.round(p.y*(sh-1));if(x<0||x>=sw||y<0||y>=sh)return 255;const j=(y*sw+x)*4;return .299*px[j]+.587*px[j+1]+.114*px[j+2]};
+ const height=Math.max(1,sh*((c[2].y-c[0].y)+(c[3].y-c[1].y))/2),delta=Math.max(.0025,4/height),step=Math.max(.0007,1.5/height),range=Math.min(.04,.36/n);
+ function score(v,slope){let sum=0,hits=0;for(let i=0;i<80;i++){const u=.04+.92*i/79,t=v+slope*(u-.5),a=gray(u,t),b=gray(u,t-delta),d=gray(u,t+delta),contrast=Math.max(0,Math.min(60,(b+d)/2-a));sum+=contrast;if(contrast>12)hits++}return {score:sum/80+12*hits/80,coverage:hits/80}}
+ const rows=[];
+ for(let i=0;i<=n;i++){
+  const expected=i/n;let best={v:expected,slope:0,score:0,coverage:0};
+  for(let v=expected-range;v<=expected+range+.00001;v+=step)for(const slope of [-.018,-.009,0,.009,.018]){
+   const q=score(v,slope);if(q.score>best.score)best={v,slope,...q};
+  }
+  const detected=best.score>=14&&best.coverage>=.22;
+  rows.push(detected?{v:best.v,slope:best.slope,detected:true,score:best.score}:{v:expected,slope:0,detected:false,score:best.score});
+ }
+ // Preserve row order at both edges. Ambiguous intersections need manual review.
+ for(let i=1;i<rows.length;i++)if([0,1].some(u=>(rows[i].v+rows[i].slope*(u-.5))-(rows[i-1].v+rows[i-1].slope*(u-.5))<.35/n))return Array.from({length:n+1},(_,j)=>({v:j/n,slope:0,detected:false}));
+ return rows;
+}
+function hhRowEdge(c,row,u){return hhGridPoint(c,u,row.v+row.slope*(u-.5))}
+function hhRowCorners(c,rows,i){return [hhRowEdge(c,rows[i],0),hhRowEdge(c,rows[i],1),hhRowEdge(c,rows[i+1],0),hhRowEdge(c,rows[i+1],1)]}
 function hhCellCrop(source,c,u0,u1,v0,v1,kind){
  const a=hhGridPoint(c,u0,v0),b=hhGridPoint(c,u1,v0),d=hhGridPoint(c,u0,v1),e=hhGridPoint(c,u1,v1);
  const sw=source.width,sh=source.height,w=Math.max(40,Math.round(Math.hypot((b.x-a.x)*sw,(b.y-a.y)*sh))),h=Math.max(25,Math.round(Math.hypot((d.x-a.x)*sw,(d.y-a.y)*sh)));
@@ -365,7 +387,7 @@ function hhCellCrop(source,c,u0,u1,v0,v1,kind){
  for(let i=0;i<data.length;i+=4){const g=Math.round(.299*data[i]+.587*data[i+1]+.114*data[i+2]),v=Math.max(0,Math.min(255,Math.round((g-lo)*255/(hi-lo))));data[i]=data[i+1]=data[i+2]=v}
  ctx.putImageData(im,0,0);return out;
 }
-async function hhReadFormCells(source,c,n,b1,b2,progress,alive){
+async function hhReadFormCells(source,c,n,b1,b2,progress,alive,edges=null){
  const T=await loadLocalOcr(),dir=location.origin+"/intelligence/vendor/ocr";
  if(!alive())return [];
  const worker=await T.createWorker("spa",1,{workerPath:dir+"/worker.min.js",corePath:dir+"/core",langPath:dir+"/lang",workerBlobURL:false,cacheMethod:"none"});
@@ -376,15 +398,15 @@ async function hhReadFormCells(source,c,n,b1,b2,progress,alive){
    for(let i=0;i<n;i++){
     if(!alive())return [];
     progress("Leyendo "+(kind==="name"?"nombre y apellido":kind==="document"?"cédula":"edad")+" · fila "+(i+1)+" de "+n);
-    const crop=hhCellCrop(source,c,u0,u1,i/n,(i+1)/n,kind);
+    const crop=edges?hhCellCrop(source,hhRowCorners(c,edges,i),u0,u1,0,1,kind):hhCellCrop(source,c,u0,u1,i/n,(i+1)/n,kind);
     try{
      // Keep only temporary local crop previews; no upload, logs, or persisted nominal identifiers.
      rows[i].cellPreviews.push({kind,url:crop.toDataURL("image/jpeg",.82)});
      const res=await worker.recognize(crop,{}, {text:true});
      const raw=String(res.data.text??"").trim().replace(/\s+/g," "),conf=Number(res.data.confidence??0);
-     if(kind==="name"){rows[i].name=raw.slice(0,120);rows[i].confidence=conf}
-     if(kind==="document"){rows[i].document=/^[\d.\-\s]{5,20}$/.test(raw)?raw.replace(/\D/g,"").slice(0,12):""}
-     if(kind==="age"){rows[i].age=/^\d{1,3}$/.test(raw)&&Number(raw)<=120&&conf>=45?Number(raw):null;rows[i].ageConfidence=conf}
+     if(kind==="name"){rows[i].name=conf>=55&&raw.split(/\s+/).filter(x=>/\p{L}{2,}/u.test(x)).length>=2?raw.slice(0,120):"";rows[i].confidence=conf}
+     if(kind==="document"){const digits=raw.replace(/\D/g,"");rows[i].document=conf>=65&&/^[\d.\-\s]{5,20}$/.test(raw)&&digits.length>=5&&digits.length<=12?digits:""}
+     if(kind==="age"){rows[i].age=/^\d{1,3}$/.test(raw)&&Number(raw)<=120&&conf>=65?Number(raw):null;rows[i].ageConfidence=conf}
     }finally{crop.width=crop.height=1}
    }
   }
@@ -393,32 +415,36 @@ async function hhReadFormCells(source,c,n,b1,b2,progress,alive){
 }
 function hhFormPhotoPicker(onRows,outerAlive,status){
  const box=node("section",null,"card hh-grid-picker"),input=node("input"),cam=node("input"),choose=node("button","Adjuntar planilla","btn secondary"),take=node("button","Fotografiar planilla FUNDAINIL","btn"),count=fieldControl("Número de filas con participantes","number"),first=fieldControl("Límite nombre / cédula (%)","number"),second=fieldControl("Límite cédula / edad (%)","number"),view=node("canvas"),panel=node("div"),pointInfo=node("p",null,"section-caption"),align=node("button","Ajustar las 4 esquinas","btn secondary"),run=node("button","Leer celdas y generar lista","btn wide"),discard=node("button","Quitar fotografía","btn secondary");
- let source=null,corners=[],stage=-1,revision=0,busy=false,active=true,photoSerial=0,photoKey=0;
+ let source=null,corners=[],stage=-1,revision=0,busy=false,active=true,photoSerial=0,photoKey=0,edges=null,adjustIndex=-1;
  for(const e of [cam,input]){e.type="file";e.accept="image/*";e.hidden=true}cam.setAttribute("capture","environment");for(const b of [choose,take,align,run,discard])b.type="button";take.onclick=()=>cam.click();choose.onclick=()=>input.click();
  count.e.min="1";count.e.max="40";count.e.step="1";count.e.value="10";for(const e of [first.e,second.e]){e.min="1";e.max="99";e.step="1";e.inputMode="numeric"}first.e.value="53";second.e.value="87";
  view.setAttribute("aria-label","Guía de filas y columnas de la planilla");view.className="hh-grid-canvas";panel.hidden=true;
  const buttons=node("div",null,"actions");buttons.append(take,choose);
  const controls=node("div",null,"grid");controls.append(count.l,first.l,second.l);
- const cmds=node("div",null,"actions");cmds.append(align,discard);panel.append(node("p","Ajusta el marco a las filas ocupadas, desde el borde izquierdo de Nombre/Apellido hasta el borde derecho de Edad. Excluye encabezados y observaciones. Comprueba las líneas azules.", "section-caption"),view,pointInfo,controls,cmds,run);
- box.append(node("h3","Lectura por celdas · formato FUNDAINIL"),node("p","Guía inicial basada en el formato de diez filas. Confirma o ajusta la posición de la tabla y las columnas antes de leer. Para validar usa una planilla con datos inventados.","section-caption"),buttons,input,cam,panel);
+ const cmds=node("div",null,"actions"),snap=node("button","Detectar líneas reales","btn secondary"),rowSelect=fieldControl("Ajustar un límite horizontal","select",[]),adjust=node("button","Mover línea seleccionada","btn secondary");snap.type=adjust.type="button";cmds.append(align,snap,discard);controls.append(rowSelect.l,adjust);panel.append(node("p","Ajusta el marco a las filas ocupadas, desde el borde izquierdo de Nombre/Apellido hasta el borde derecho de Edad. Excluye encabezados y observaciones. Comprueba las líneas azules.", "section-caption"),view,pointInfo,controls,cmds,run);
+ box.append(node("h3","Lectura por celdas · formato FUNDAINIL"),node("p","Detección de líneas impresas cerca de la guía inicial. Azul: límite detectado o ajustado; naranja: límite estimado. Revisa la posición antes de leer. El OCR manuscrito es una sugerencia, no una transcripción validada. Para validar usa una planilla con datos inventados.","section-caption"),buttons,input,cam,panel);
  const num=()=>Number(count.e.value),b1=()=>Number(first.e.value)/100,b2=()=>Number(second.e.value)/100;
- function valid(){return !!source&&hhGridValid(corners,num(),b1(),b2())}
+ function valid(){return !!source&&corners.length===4&&hhGridValid(corners,num(),b1(),b2())}
+ function edgeList(){return edges?.length===num()+1?edges:Array.from({length:num()+1},(_,i)=>({v:i/num(),slope:0,detected:false}))}
+ function syncRows(){rowSelect.e.replaceChildren();for(let i=0;i<=num()&&i<=40;i++){const o=node("option",i===0?"Inicio de primera fila":"Final de fila "+i);o.value=String(i);rowSelect.e.append(o)}}
+ function detect(){if(!valid()||busy)return;adjustIndex=-1;edges=hhDetectRows(source,corners,num());syncRows();redraw();status.textContent=edges.filter(r=>r.detected).length+" de "+(num()+1)+" límites detectados. Verifica la cuadrícula y ajusta cualquier línea dudosa antes de leer."}
+ snap.onclick=detect;adjust.onclick=()=>{if(!valid()||busy)return;adjustIndex=Number(rowSelect.e.value);stage=-1;redraw()};
  function redraw(){
   if(!source)return;const ctx=view.getContext("2d"),w=view.width,h=view.height;ctx.clearRect(0,0,w,h);ctx.drawImage(source,0,0,w,h);
   if(corners.length===4&&valid()){
    ctx.strokeStyle="#006be6";ctx.lineWidth=Math.max(2,w/350);
    function line(a,b){ctx.beginPath();ctx.moveTo(a.x*w,a.y*h);ctx.lineTo(b.x*w,b.y*h);ctx.stroke()}
-   for(const u of [0,b1(),b2(),1])line(hhGridPoint(corners,u,0),hhGridPoint(corners,u,1));
-   for(let i=0;i<=num();i++)line(hhGridPoint(corners,0,i/num()),hhGridPoint(corners,1,i/num()));
+   const r=edgeList();for(const u of [0,b1(),b2(),1])line(hhRowEdge(corners,r[0],u),hhRowEdge(corners,r[r.length-1],u));
+   for(let i=0;i<r.length;i++){ctx.strokeStyle=i===adjustIndex?"#e46b12":r[i].detected||r[i].manual?"#006be6":"#a86d15";line(hhRowEdge(corners,r[i],0),hhRowEdge(corners,r[i],1))}
   }
   for(const p of corners){ctx.beginPath();ctx.arc(p.x*w,p.y*h,Math.max(5,w/90),0,Math.PI*2);ctx.fillStyle="#00b875";ctx.fill()}
-  pointInfo.textContent=stage>=0?["Toca esquina superior izquierda de la primera fila (Nombre).","Toca esquina superior derecha de la primera fila (Edad).","Toca esquina inferior izquierda de la última fila.","Toca esquina inferior derecha de la última fila."][stage]:(valid()?"Comprueba la cuadrícula y pulsa Leer celdas.":"Revisa las cuatro esquinas, filas y límites de columnas.");
-  run.disabled=busy||stage>=0||!valid();
+  pointInfo.textContent=adjustIndex>=0?"Toca la línea impresa correspondiente al límite seleccionado.":stage>=0?["Toca esquina superior izquierda de la primera fila (Nombre).","Toca esquina superior derecha de la primera fila (Edad).","Toca esquina inferior izquierda de la última fila.","Toca esquina inferior derecha de la última fila."][stage]:(valid()?"Comprueba la cuadrícula y pulsa Leer celdas.":"Revisa las cuatro esquinas, filas y límites de columnas.");
+  run.disabled=busy||stage>=0||adjustIndex>=0||!valid();
  }
- align.onclick=()=>{if(busy||!source)return;corners=[];stage=0;redraw()};
- view.addEventListener("pointerup",e=>{if(stage<0||busy||!source)return;const rect=view.getBoundingClientRect();corners.push({x:Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width)),y:Math.max(0,Math.min(1,(e.clientY-rect.top)/rect.height))});stage++;if(stage===4)stage=-1;redraw()});
- for(const e of [count.e,first.e,second.e])e.addEventListener("input",redraw);
- function reset(){revision++;if(source){delete source.hhPixels;source.width=source.height=1;source=null}corners=[];stage=-1;panel.hidden=true;cam.value=input.value="";view.width=view.height=1}
+ align.onclick=()=>{if(busy||!source)return;corners=[];edges=null;adjustIndex=-1;stage=0;redraw()};
+ view.addEventListener("pointerup",e=>{if(busy||!source)return;const rect=view.getBoundingClientRect(),p={x:Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width)),y:Math.max(0,Math.min(1,(e.clientY-rect.top)/rect.height))};if(adjustIndex>=0&&valid()){const r=edgeList().map(x=>({...x})),i=adjustIndex,top=hhGridPoint(corners,.5,0),bottom=hhGridPoint(corners,.5,1),u=Math.max(0,Math.min(1,(p.x-corners[0].x)/(corners[1].x-corners[0].x))),t=hhGridPoint(corners,u,0),b=hhGridPoint(corners,u,1),v=(p.y-t.y)/(b.y-t.y)-r[i].slope*(u-.5);if(Number.isFinite(v)&&(i===0||v-r[i-1].v>.35/num())&&(i===num()||r[i+1].v-v>.35/num())&&v>-.15&&v<1.15){r[i]={...r[i],v,manual:true};edges=r;adjustIndex=-1}else{status.textContent="El límite debe quedar entre las dos filas contiguas.";return}redraw();return}if(stage<0)return;corners.push(p);stage++;if(stage===4){stage=-1;detect()}redraw()});
+ count.e.addEventListener("change",()=>{edges=null;syncRows();detect()});for(const e of [first.e,second.e])e.addEventListener("input",redraw);
+ function reset(){revision++;if(source){delete source.hhPixels;source.width=source.height=1;source=null}corners=[];edges=null;adjustIndex=-1;stage=-1;panel.hidden=true;cam.value=input.value="";view.width=view.height=1}
  discard.onclick=()=>{reset();status.textContent="Fotografía retirada."};
  async function load(file){
   cam.value=input.value="";if(!file||busy||!active)return;
@@ -428,14 +454,14 @@ function hhFormPhotoPicker(onRows,outerAlive,status){
    if(!img.naturalWidth||!img.naturalHeight||img.naturalWidth*img.naturalHeight>50000000)throw Error("Imagen demasiado grande.");
    const scale=Math.min(1,3000/Math.max(img.naturalWidth,img.naturalHeight));source=document.createElement("canvas");source.width=Math.round(img.naturalWidth*scale);source.height=Math.round(img.naturalHeight*scale);const ctx=source.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,source.width,source.height);ctx.drawImage(img,0,0,source.width,source.height);
    view.width=Math.min(900,source.width);view.height=Math.round(view.width*source.height/source.width);
-   corners=[{x:.094,y:.224},{x:.839,y:.227},{x:.085,y:.762},{x:.829,y:.765}];count.e.value="10";first.e.value="53";second.e.value="87";panel.hidden=false;redraw();status.textContent="Fotografía preparada. Ajusta la guía a tu planilla antes de leer.";
+   corners=[{x:.094,y:.224},{x:.839,y:.227},{x:.085,y:.762},{x:.829,y:.765}];count.e.value="10";first.e.value="53";second.e.value="87";panel.hidden=false;syncRows();detect();redraw();
   }catch(err){if(outerAlive()&&id===revision)status.textContent=err.message||"No se pudo abrir la imagen."}finally{URL.revokeObjectURL(url)}
  }
  cam.onchange=()=>load(cam.files?.[0]);input.onchange=()=>load(input.files?.[0]);
- run.onclick=async()=>{if(!valid()||busy||stage>=0)return;busy=true;const id=++revision,ref=source;for(const e of [take,choose,align,discard,count.e,first.e,second.e,run])e.disabled=true;
-  try{const rows=await hhReadFormCells(ref,corners.map(x=>({...x})),num(),b1(),b2(),t=>{if(outerAlive()&&id===revision)status.textContent=t},()=>outerAlive()&&active&&id===revision);
+ run.onclick=async()=>{if(!valid()||busy||stage>=0||adjustIndex>=0)return;busy=true;const id=++revision,ref=source;for(const e of [take,choose,align,discard,count.e,first.e,second.e,run,snap,adjust,rowSelect.e])e.disabled=true;
+  try{const rows=await hhReadFormCells(ref,corners.map(x=>({...x})),num(),b1(),b2(),t=>{if(outerAlive()&&id===revision)status.textContent=t},()=>outerAlive()&&active&&id===revision,edgeList().map(x=>({...x})));
    if(outerAlive()&&active&&id===revision){onRows(rows,photoKey);status.textContent="Se prepararon "+rows.length+" filas de la planilla. Revisa cada lectura contra su recorte original."}
-  }catch(err){if(outerAlive()&&id===revision)status.textContent="No se pudo completar la lectura por celdas. "+(err.message||"Intenta de nuevo.")}finally{busy=false;for(const e of [take,choose,align,discard,count.e,first.e,second.e])e.disabled=false;redraw()}
+  }catch(err){if(outerAlive()&&id===revision)status.textContent="No se pudo completar la lectura por celdas. "+(err.message||"Intenta de nuevo.")}finally{busy=false;for(const e of [take,choose,align,discard,count.e,first.e,second.e,snap,adjust,rowSelect.e])e.disabled=false;redraw()}
  };
  return {box,clear:reset,isBusy:()=>busy,setActive(v){active=v;if(!v)reset()}};
 }
@@ -459,7 +485,7 @@ function nominalListCapture(reach,alive){
    function describe(){state.textContent=complete(r)?"Fila completa · verificar con la lista original":"Fila incompleta · revisa el nombre y la edad";if((r.confidence!=null&&r.confidence<65)||(r.ageConfidence!=null&&r.ageConfidence<65))state.textContent+=" · lectura de baja confianza"}
    function edit(){r.name=name.e.value;r.surname=surname.e.value;r.document=doc.e.value;r.age=age.e.value===""?null:Number(age.e.value);r.sex=sex.e.value;describe();recalc()}
    for(const e of [name.e,surname.e,doc.e,age.e])e.addEventListener("input",edit);sex.e.addEventListener("change",edit);fields.append(name.l);if(r.sourceRow==null)fields.append(surname.l);if(r.sourceRow!=null)fields.append(doc.l);fields.append(age.l,sex.l);describe();card.append(header,fields,state);
-   if(r.cellPreviews?.length){const d=node("details"),pics=node("div",null,"hh-cell-previews");d.append(node("summary","Comparar con las celdas originales"));for(const cell of r.cellPreviews){const fig=node("figure"),im=node("img");im.src=cell.url;im.alt=({name:"Nombre y apellido",document:"Cédula",age:"Edad"})[cell.kind];fig.append(im,node("figcaption",im.alt));pics.append(fig)}d.append(pics);card.append(d)}
+   if(r.cellPreviews?.length){const d=node("details"),pics=node("div",null,"hh-cell-previews");d.append(node("summary","Comparar con las celdas originales"));for(const cell of r.cellPreviews){const fig=node("figure"),im=node("img");im.src=cell.url;im.alt=({name:"Nombre y apellido",document:"Cédula",age:"Edad"})[cell.kind];fig.append(im,node("figcaption",im.alt));pics.append(fig)}d.append(pics);if(!complete(r)||r.confidence<65||r.ageConfidence<65)d.open=true;card.append(d)}
    if(r.raw){const d=node("details");d.append(node("summary","Ver lectura original"),node("p",r.raw));card.append(d)}table.append(card);
   }
   if(!rows.length)table.append(node("p","Todavía no hay participantes en la lista.","section-caption"));
