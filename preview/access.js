@@ -165,7 +165,7 @@ const HH_SUPPLIES=[["school","Kits escolares"],["menstrual","Kits de higiene men
 const numberOrMissing=v=>v==null?"N/D":String(v);
 function reachFields(){
  const section=node("section",null,"card reach-section"),controls={},vulns={},supplies={};
- section.append(node("h2","2. Participantes y entregas"),node("p","Registra asistencias del encuentro, no beneficiarios únicos. Las condiciones de vulnerabilidad pueden coincidir en una misma persona.","section-caption"));
+ section.append(node("h2","3. Participantes y entregas"),node("p","Registra asistencias del encuentro, no beneficiarios únicos. Las condiciones de vulnerabilidad pueden coincidir en una misma persona.","section-caption"));
  const matrix=node("div",null,"reach-matrix");matrix.append(node("strong","Edad"),...HH_SEX.map(([,label])=>node("strong",label)));
  const count=node("p","Total: 0 asistencias","reach-total");
  function refresh(){count.textContent="Total: "+Object.values(controls).reduce((sum,e)=>sum+Number(e.value||0),0)+" asistencias"}
@@ -174,7 +174,7 @@ function reachFields(){
  const sg=node("div",null,"grid");for(const [k,label] of HH_SUPPLIES){const x=fieldControl(label+" · unidades","number");x.e.min="0";x.e.max="99999";x.e.step="1";x.e.inputMode="numeric";x.e.value="0";supplies[k]=x.e;sg.append(x.l)}
  const otherSupply=fieldControl("Nombre de otro insumo","text");otherSupply.e.maxLength=120;
  section.append(matrix,count,node("h3","Condiciones de vulnerabilidad"),node("p","Deja vacío si no se dispone del dato. Escribe 0 solo cuando se haya comprobado que no hubo casos.","section-caption"),vg,node("h3","Insumos entregados"),sg,otherSupply.l);
- return {section,fill(rows){for(const e of Object.values(controls))e.value="0";for(const r of rows){const a=r.age,age=a<=2?"0-2":a<=5?"3-5":a<=9?"6-9":a<=13?"10-13":a<=17?"14-17":a<=59?"18-59":"60plus",sex=r.sex==="female"?"f":r.sex==="male"?"m":"u";const e=controls[age+"_"+sex];e.value=String(Number(e.value)+1)}refresh()},get(){const age_sex=Object.fromEntries(Object.entries(controls).map(([k,e])=>[k,Number(e.value||0)])),total=Object.values(age_sex).reduce((a,b)=>a+b,0),vulnerabilities=Object.fromEntries(Object.entries(vulns).map(([k,e])=>[k,e.value===""?null:Number(e.value)]));
+ return {section,fill(rows){for(const e of Object.values(controls))e.value="0";for(const r of rows){const a=r.age,age=a==null?"unknown":a<=2?"0-2":a<=5?"3-5":a<=9?"6-9":a<=13?"10-13":a<=17?"14-17":a<=59?"18-59":"60plus",sex=r.sex==="female"?"f":r.sex==="male"?"m":"u";const e=controls[age+"_"+sex];e.value=String(Number(e.value)+1)}refresh()},get(){const age_sex=Object.fromEntries(Object.entries(controls).map(([k,e])=>[k,Number(e.value||0)])),total=Object.values(age_sex).reduce((a,b)=>a+b,0),vulnerabilities=Object.fromEntries(Object.entries(vulns).map(([k,e])=>[k,e.value===""?null:Number(e.value)]));
  if(total>10000||Object.values(age_sex).some(v=>!Number.isInteger(v)||v<0)||Object.values(vulnerabilities).some(v=>v!==null&&(!Number.isInteger(v)||v<0||v>total)))throw Error("Revisa el total de participantes y las condiciones de vulnerabilidad.");
  const items=HH_SUPPLIES.flatMap(([k,label])=>{const q=Number(supplies[k].value||0);if(!Number.isInteger(q)||q<0||q>99999)throw Error("Revisa la cantidad de insumos.");if(q===0)return [];const name=k==="other"?otherSupply.e.value.trim():label;if(!name)throw Error("Especifica el nombre del otro insumo.");return [{type:k,label:name,quantity:q}]});return {age_sex,vulnerabilities,supplies:items}},clear(){for(const e of Object.values(controls))e.value="0";for(const e of Object.values(vulns))e.value="";for(const e of Object.values(supplies))e.value="0";otherSupply.e.value="";refresh()}};
 }
@@ -264,7 +264,7 @@ async function ocrLocalPhotos(files,progress,alive){
     const scale=Math.min(1,2500/Math.max(img.naturalWidth,img.naturalHeight)),canvas=document.createElement("canvas");
     canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
     const ctx=canvas.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0,canvas.width,canvas.height);
-    const res=await worker.recognize(canvas);results.push({text:res.data.text,confidence:res.data.confidence});
+    const res=await worker.recognize(canvas,{}, {text:true,tsv:true});results.push({text:res.data.text,tsv:res.data.tsv,confidence:res.data.confidence});
     canvas.width=canvas.height=1;
    }finally{URL.revokeObjectURL(url)}
   }
@@ -298,7 +298,83 @@ function parseCodedRows(text){
  if(duplicates.length)throw Error("Códigos duplicados: "+[...new Set(duplicates)].join(", ")+". Revisa y elimina filas repetidas antes de aplicar.");
  return rows
 }
-function localListCapture(project,reach,getScope,alive,canSave){
+function parseNominalPhoto(photo){
+ const fold=v=>String(v).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z]/g,"");
+ const clean=v=>String(v??"").replace(/^[\s|:;,._]+|[\s|:;,._]+$/g,"").trim().slice(0,120);
+ const ageOf=v=>{const m=String(v??"").trim().match(/^(\d{1,3})(?:\s*a(?:ñ|n)os?)?$/i);return m&&Number(m[1])<=120?Number(m[1]):null};
+ const make=(name,surname,age,raw,confidence)=>({name:clean(name),surname:clean(surname),age,sex:"unknown",raw:raw.slice(0,220),confidence});
+ const words=String(photo.tsv??"").split(/\r?\n/).map(line=>line.split("\t")).filter(c=>c.length>=12&&c[0]==="5"&&c.slice(11).join("\t").trim()).map(c=>({x:Number(c[6]),y:Number(c[7])+Number(c[9])/2,w:Number(c[8]),h:Number(c[9]),conf:Number(c[10]),text:c.slice(11).join("\t").trim()})).filter(w=>Number.isFinite(w.x)&&Number.isFinite(w.y)&&w.h>0);
+ const groups=[];
+ for(const w of words.sort((a,b)=>a.y-b.y||a.x-b.x)){let line=groups.find(g=>Math.abs(g.y-w.y)<=Math.max(4,Math.min(g.h,w.h)*.55));if(!line){line={y:w.y,h:w.h,words:[]};groups.push(line)}line.words.push(w);line.y=line.words.reduce((a,b)=>a+b.y,0)/line.words.length}
+ groups.sort((a,b)=>a.y-b.y);for(const line of groups)line.words.sort((a,b)=>a.x-b.x);
+ let header=-1,cols=[];
+ for(const [i,line] of groups.entries()){const names=line.words.filter(w=>/^(nombre|nombres|apellido|apellidos|edad|edades)$/.test(fold(w.text)));const n=names.find(w=>/^nombre/.test(fold(w.text))),a=names.find(w=>/^apellido/.test(fold(w.text))),e=names.find(w=>/^edad/.test(fold(w.text)));if(n&&a&&e&&n.x<a.x&&a.x<e.x){header=i;cols=[n.x,a.x,e.x];break}}
+ if(header>=0){
+  const rows=[];
+  // Assign words to columns using the header's horizontal positions. Uncertain cells remain editable.
+  const b1=cols[1]-Math.max(3,(cols[1]-cols[0])*.13),b2=cols[2]-Math.max(3,(cols[2]-cols[1])*.17);
+  for(const g of groups.slice(header+1)){const buckets=[[],[],[]];for(const w of g.words){if(/^[|]+$/.test(w.text))continue;if(w.x<cols[0]-Math.max(15,(cols[1]-cols[0])*.3)&&/^\d+[.)]?$/.test(w.text))continue;buckets[w.x<b1?0:w.x<b2?1:2].push(w.text)}
+   const raw=g.words.map(w=>w.text).join(" "),v=buckets.map(b=>b.join(" "));if(!v.some(Boolean)||/^(total|firma|observaciones|fecha|responsable)\b/i.test(raw))continue;
+   const age=ageOf(v[2]);if(!v[0]&&!v[1]&&age===null)continue;
+   rows.push(make(v[0],v[1],age,raw,Math.round(g.words.reduce((a,b)=>a+Math.max(0,b.conf),0)/g.words.length)));
+  }if(rows.length)return rows;
+ }
+ // Fallback when the photo has no identifiable column headers.
+ const rows=[];
+ for(let line of String(photo.text??"").split(/\r?\n/)){line=line.trim();if(!line||/^(total|firma|observaciones|fecha|responsable|lista de|registro de|nombres?\b.*\bedad|apellidos?\b.*\bedad)/i.test(line))continue;
+  line=line.replace(/^\d{1,3}[.)]?\s+(?=\p{L})/u,"");const raw=line;
+  let cells=line.split(/\s*[;|\t]\s*|\s{2,}/).filter(Boolean);
+  if(cells.length===3){rows.push(make(cells[0],cells[1],ageOf(cells[2]),raw,photo.confidence??0));continue}
+  const m=line.match(/^(.+?)\s+(\d{1,3})(?:\s*a(?:ñ|n)os?)?\s*$/i);
+  if(m&&/\p{L}/u.test(m[1])){const parts=m[1].trim().split(/\s+/);const split=parts.length===2?1:parts.length===4?2:0;rows.push(make(split?parts.slice(0,split).join(" "):m[1],split?parts.slice(split).join(" "):"",ageOf(m[2]),raw,photo.confidence??0));continue}
+  if(/\p{L}/u.test(line))rows.push(make(line,"",null,raw,photo.confidence??0));
+ }
+ return rows;
+}
+function nominalListCapture(reach,alive){
+ const box=node("section",null,"card"),status=node("p",null,"status"),table=node("div"),summary=node("p",null,"reach-total"),camera=node("input"),gallery=node("input"),confirmation=node("label",null,"check"),confirmed=node("input"),add=node("button","Añadir participante","btn secondary"),clear=node("button","Limpiar lista","btn secondary");
+ let rows=[],reading=false,revision=0,active=true,unresolved=false;
+ for(const e of [camera,gallery]){e.type="file";e.accept="image/*";e.hidden=true}camera.setAttribute("capture","environment");gallery.multiple=true;
+ confirmed.type="checkbox";confirmation.append(confirmed,document.createTextNode(" Confirmo que revisé cada fila y que esta lista de ensayo no contiene datos reales."));
+ add.type=clear.type="button";const actions=node("div",null,"actions");
+ function pick(label,inp){const b=node("button",label,"btn");b.type="button";b.onclick=()=>inp.click();actions.append(b);return b}
+ const camBtn=pick("Tomar foto de la lista",camera),galBtn=pick("Adjuntar listas",gallery);actions.append(add,clear);
+ box.append(node("h3","Lista de participantes · Nombre, apellido y edad"),node("p","Usa únicamente nombres inventados durante la validación. Las fotos y los nombres se mantienen en la memoria de este dispositivo; no se envían a Supabase ni se incorporan al PDF. Las cantidades sí se guardan.","section-caption"),actions,camera,gallery,status,summary,table,confirmation,node("p","Si no aparece sexo en la lista, queda sin informar. Selecciónalo solo si el dato está disponible. La recurrencia nominal aún no está habilitada.","section-caption"));
+ const validAge=r=>Number.isInteger(r.age)&&r.age>=0&&r.age<=120;
+ const complete=r=>!!r.name.trim()&&!!r.surname.trim()&&validAge(r);
+ function recalc(){const eligible=rows.filter(complete);reach.fill(eligible);summary.textContent=eligible.length+" participantes completos · "+(rows.length-eligible.length)+" filas por revisar";confirmed.checked=false}
+ function render(){
+  table.replaceChildren();
+  for(const [i,r] of rows.entries()){
+   const card=node("section",null,"card"),header=node("div",null,"actions"),label=node("strong","Participante "+(i+1)),remove=node("button","Quitar fila","btn secondary"),fields=node("div",null,"grid"),name=fieldControl("Nombre","text"),surname=fieldControl("Apellido","text"),age=fieldControl("Edad","number"),sex=fieldControl("Sexo","select",[["unknown","Sin informar"],["female","Femenino"],["male","Masculino"]]),state=node("p",null,"section-caption");
+   remove.type="button";remove.onclick=()=>{rows.splice(i,1);render();recalc()};header.append(label,remove);name.e.value=r.name;surname.e.value=r.surname;name.e.maxLength=surname.e.maxLength=120;age.e.min="0";age.e.max="120";age.e.step="1";age.e.inputMode="numeric";age.e.value=r.age??"";sex.e.value=r.sex;
+   function describe(){state.textContent=complete(r)?"Fila completa · verificar con la lista original":"Fila incompleta · corrige nombre, apellido o edad";if(r.confidence!=null&&r.confidence<65)state.textContent+=" · lectura de baja confianza"}
+   function edit(){r.name=name.e.value;r.surname=surname.e.value;r.age=age.e.value===""?null:Number(age.e.value);r.sex=sex.e.value;describe();recalc()}
+   for(const e of [name.e,surname.e,age.e])e.addEventListener("input",edit);sex.e.addEventListener("change",edit);fields.append(name.l,surname.l,age.l,sex.l);describe();card.append(header,fields,state);
+   if(r.raw){const d=node("details");d.append(node("summary","Ver lectura original"),node("p",r.raw));card.append(d)}table.append(card);
+  }
+  if(!rows.length)table.append(node("p","Todavía no hay participantes en la lista.","section-caption"));
+ }
+ function reset(){revision++;rows=[];unresolved=false;confirmed.checked=false;status.textContent="";camera.value=gallery.value="";render();recalc()}
+ async function read(files){
+  const batch=Array.from(files);camera.value=gallery.value="";if(!batch.length||reading||!active)return;
+  if(batch.length>10){status.textContent="Máximo 10 fotos por carga.";return}
+  reading=true;const id=++revision;for(const e of [camBtn,galBtn,add,clear])e.disabled=true;status.textContent="Analizando las columnas de la lista…";confirmed.checked=false;
+  try{
+   const results=await ocrLocalPhotos(batch,t=>{if(alive()&&id===revision)status.textContent=t},()=>alive()&&active&&id===revision);
+   if(!alive()||!active||id!==revision)return;
+   const extracted=results.flatMap(parseNominalPhoto);
+   if(!extracted.length){unresolved=true;status.textContent="No se identificaron filas. Repite la foto o añade las filas manualmente; no se han inventado datos.";return}
+   if(rows.length+extracted.length>100){status.textContent="Máximo 100 filas por sesión. Retira filas o usa otra sesión.";unresolved=true;return}
+   rows.push(...extracted);unresolved=false;render();recalc();status.textContent="Se extrajeron "+extracted.length+" filas. Revisa la tabla; las cantidades se actualizan al corregirla.";
+  }catch(e){if(alive()&&id===revision){unresolved=true;status.textContent="No se pudo analizar la foto. "+(e.message||"Intenta nuevamente.")}}finally{reading=false;for(const e of [camBtn,galBtn,add,clear])e.disabled=false}
+ }
+ camera.onchange=()=>read(camera.files);gallery.onchange=()=>read(gallery.files);
+ add.onclick=()=>{if(rows.length>=100){status.textContent="Máximo 100 filas por sesión.";return}rows.push({name:"",surname:"",age:null,sex:"unknown",raw:"",confidence:null});unresolved=false;render();recalc()};
+ clear.onclick=reset;render();
+ return {box,clear:reset,setActive(v){active=v;revision++;box.hidden=!v;if(v){render();recalc()}},getRows(){if(reading)throw Error("Espera a que termine la lectura de la lista.");if(unresolved)throw Error("Repite la lectura o limpia la lista no reconocida.");if(!rows.length)return null;if(rows.some(r=>!complete(r))||!confirmed.checked)throw Error("Revisa las filas incompletas y confirma la lista antes de enviar.");const keys=rows.map(r=>(r.name+" "+r.surname).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/\s+/g," ").trim()+"|"+r.age);if(new Set(keys).size!==keys.length)throw Error("Hay coincidencias de nombre y edad. Revisa si la lista contiene registros duplicados antes de continuar.");reach.fill(rows);return null},scopeChanged(){}};
+}
+function codedListCapture(project,reach,getScope,alive,canSave){
  const box=node("section",null,"card"),input=node("input"),status=node("p",null,"status"),area=fieldControl("Texto transcrito o revisión manual","textarea"),result=node("div");
  input.type="file";input.accept="image/*";input.multiple=true;input.setAttribute("aria-label","Seleccionar fotografías de listas codificadas");const camera=node("input");camera.type="file";camera.accept="image/*";camera.setAttribute("capture","environment");camera.setAttribute("aria-label","Tomar fotografía de lista codificada");area.e.maxLength=12000;area.e.placeholder="HH-FFFF00000001;11;F\nHH-FFFF00000002;9;M";
  let approved=null,approvedText="",generation=0;
@@ -338,6 +414,14 @@ function localListCapture(project,reach,getScope,alive,canSave){
  }catch(e){status.textContent=e.message?.startsWith("Fila ")||e.message?.startsWith("Códigos ")||e.message?.startsWith("Máximo")||e.message?.startsWith("Introduce")||e.message?.startsWith("Selecciona")?e.message:"No se pudo consultar la lista. Revisa la actividad, fecha y permisos."}finally{if(alive())apply.disabled=false}}
  apply.onclick=()=>applyRows(false);
  return {box,clear:resetCapture,getRows(){if(reading)throw Error("Espera a que termine el reconocimiento de la foto.");if(!area.e.value.trim())return null;if(!canSave)throw Error("Usa una cuenta de Campo o Coordinación para enviar una lista codificada.");if(!approved||approvedText!==area.e.value||!confirmed.checked)throw Error("Revisa, aplica y confirma la transcripción antes de enviar el reporte.");return approved},scopeChanged(){if(reading)return;if(area.e.value.trim()){invalidate();applyRows(false)}}}
+}
+function localListCapture(project,reach,getScope,alive,canSave){
+ const box=node("section",null,"card"),mode=fieldControl("Formato de la lista","select",[["nominal","Nombre, apellido y edad"],["coded","Códigos de participante (ensayo de recurrencia)"]]);
+ const nominal=nominalListCapture(reach,alive),coded=codedListCapture(project,reach,getScope,alive,canSave);
+ const current=()=>mode.e.value==="coded"?coded:nominal;
+ coded.box.hidden=true;box.append(node("h2","2. Fotografía y lectura de listas"),mode.l,nominal.box,coded.box);
+ let previous="nominal";mode.e.onchange=()=>{const selected=mode.e.value;if(!confirm("Cambiar el formato descarta la lista actual. ¿Continuar?")){mode.e.value=previous;return}nominal.clear();coded.clear();nominal.setActive(selected==="nominal");coded.box.hidden=selected!=="coded";reach.fill([]);previous=selected};
+ return {box,clear(){nominal.clear();coded.clear()},getRows(){return current().getRows()},scopeChanged(){current().scopeChanged()}};
 }
 async function openPilot(project,mode){
  const epoch=authEpoch,pe=++panelEpoch,panel=$("pilot-panel");if(!accessToken)return;
@@ -399,7 +483,7 @@ async function openPilot(project,mode){
    function currentContent(o,reach){const content=node("div");content.append(node("p","Actividad: "+o.activity_label+" · "+o.logical_code),node("p","Fecha: "+day.e.value+" · Turno: "+shift.e.value+" · Sesión: "+slot.e.value),node("h3","Estrategia"),node("p",strategy.e.value),node("h3","Resultados observados"),node("p",outcome.e.value||"No informado"),node("h3","Dificultades"),node("p",challenges.e.value||"No informadas"),reportReachDetail({...reach,attendances:Object.values(reach.age_sex).reduce((a,b)=>a+b,0),other_activity:other.e.value}));return content}
    draftPdf.onclick=()=>{try{const o=opts[Number(activity.e.value)];if(activity.e.value===""||!o||o.phase!==phase.e.value)throw Error("Selecciona proyecto y actividad antes de descargar.");const reach=reachForm.get(),photos=picker.get();savePdfReport("Borrador no enviado",projectPhase(o.phase),currentContent(o,reach),photos);exportStatus.textContent="Borrador generado. Aún no se ha enviado a Coordinación."}catch(e){exportStatus.textContent=e.message||"No se pudo generar el PDF."}};
    recentPdf.onclick=()=>{if(!lastSubmitted)return;try{savePdfReport("Reporte enviado a coordinación",lastSubmitted.subtitle,lastSubmitted.content,lastSubmitted.photos);exportStatus.textContent="PDF del reporte enviado generado."}catch(e){exportStatus.textContent=e.message||"No se pudo descargar el PDF."}};
-   form.onsubmit=async e=>{e.preventDefault();if(!alive()||!check.checked)return;const o=opts[Number(activity.e.value)];if(!phase.e.value||activity.e.value===""||!o||o.phase!==phase.e.value){status.textContent="Selecciona el proyecto y su actividad.";return}let photos,reach,coded;try{photos=picker.get();reach=reachForm.get();coded=capture.getRows()}catch(err){status.textContent=err.message;return}button.disabled=true;try{await rpc(coded?"hh_submit_coded_activity":"hh_submit_activity",{p_project:project,p_space:o.space_id,p_day:day.e.value,p_shift:shift.e.value,p_slot:Number(slot.e.value),p_phase:o.phase,p_program:o.program_code,p_activity:o.activity_key,p_logical:o.logical_code,p_strategy:strategy.e.value,p_outcome:outcome.e.value,p_challenges:challenges.e.value,p_photos:photos,p_age_sex:reach.age_sex,p_vulnerabilities:reach.vulnerabilities,p_supplies:reach.supplies,p_other:other.e.value,...(coded?{p_rows:coded}:{})});if(alive()){lastSubmitted={subtitle:projectPhase(o.phase),content:currentContent(o,reach),photos};recentPdf.disabled=false;exportStatus.textContent="Reporte enviado. Puedes descargar su PDF aquí.";picker.clear();reachForm.clear();capture.clear();other.e.value="";strategy.e.value=outcome.e.value=challenges.e.value="";check.checked=false;status.textContent="Reporte guardado en PostgreSQL y enviado a coordinación.";await listReports()}}catch{if(alive())status.textContent="No se pudo guardar. Revisa la cantidad de insumos, los desagregados, la descripción de otra actividad y el turno/número de sesión."}finally{if(alive())button.disabled=false}};
+   form.onsubmit=async e=>{e.preventDefault();if(!alive()||!check.checked)return;const o=opts[Number(activity.e.value)];if(!phase.e.value||activity.e.value===""||!o||o.phase!==phase.e.value){status.textContent="Selecciona el proyecto y su actividad.";return}let photos,reach,coded;try{photos=picker.get();coded=capture.getRows();reach=reachForm.get()}catch(err){status.textContent=err.message;return}button.disabled=true;try{await rpc(coded?"hh_submit_coded_activity":"hh_submit_activity",{p_project:project,p_space:o.space_id,p_day:day.e.value,p_shift:shift.e.value,p_slot:Number(slot.e.value),p_phase:o.phase,p_program:o.program_code,p_activity:o.activity_key,p_logical:o.logical_code,p_strategy:strategy.e.value,p_outcome:outcome.e.value,p_challenges:challenges.e.value,p_photos:photos,p_age_sex:reach.age_sex,p_vulnerabilities:reach.vulnerabilities,p_supplies:reach.supplies,p_other:other.e.value,...(coded?{p_rows:coded}:{})});if(alive()){lastSubmitted={subtitle:projectPhase(o.phase),content:currentContent(o,reach),photos};recentPdf.disabled=false;exportStatus.textContent="Reporte enviado. Puedes descargar su PDF aquí.";picker.clear();reachForm.clear();capture.clear();other.e.value="";strategy.e.value=outcome.e.value=challenges.e.value="";check.checked=false;status.textContent="Reporte guardado en PostgreSQL y enviado a coordinación.";await listReports()}}catch{if(alive())status.textContent="No se pudo guardar. Revisa la cantidad de insumos, los desagregados, la descripción de otra actividad y el turno/número de sesión."}finally{if(alive())button.disabled=false}};
    section.append(form,status,output);await listReports();
   }else if(mode==="coord"){
    const filterBox=node("section",null,"card"),grid=node("div",null,"grid");
