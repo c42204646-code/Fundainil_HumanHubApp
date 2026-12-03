@@ -345,13 +345,18 @@ function hhCellCrop(source,c,u0,u1,v0,v1,kind){
  const scale=Math.min(3,Math.max(1,110/h)),out=document.createElement("canvas"),pad=14;
  out.width=Math.ceil(w*scale)+pad*2;out.height=Math.ceil(h*scale)+pad*2;
  const ctx=out.getContext("2d",{willReadFrequently:true});ctx.fillStyle="#fff";ctx.fillRect(0,0,out.width,out.height);
- // Rectify each cell by horizontal scan strips; avoid carrying its printed borders into OCR.
- const cw=out.width-pad*2,ch=out.height-pad*2;
+ // Rectify perspective by sampling within the selected quadrilateral.
+ const cw=out.width-pad*2,ch=out.height-pad*2,px=source.hhPixels??(source.hhPixels=source.getContext("2d").getImageData(0,0,sw,sh).data),dest=ctx.createImageData(cw,ch);
+ const gray=(x,y)=>{const i=(Math.min(sh-1,Math.max(0,y))*sw+Math.min(sw-1,Math.max(0,x)))*4;return .299*px[i]+.587*px[i+1]+.114*px[i+2]};
  for(let j=0;j<ch;j++){
-  const v=insetY+(j/ch)*(1-2*insetY),l=hhGridPoint(c,u0+(u1-u0)*insetX,v0+(v1-v0)*v),r=hhGridPoint(c,u1-(u1-u0)*insetX,v0+(v1-v0)*v);
-  const sx=l.x*sw,sy=l.y*sh,dx=(r.x-l.x)*sw,dy=(r.y-l.y)*sh;
-  if(dx>0){ctx.save();ctx.translate(pad,pad+j);ctx.scale(cw/dx,1);ctx.transform(1,-dy/dx,0,1,0,0);ctx.drawImage(source,sx,Math.max(0,Math.min(sh-1,sy-2)),dx,Math.min(5,sh-Math.max(0,Math.min(sh-1,sy-2))),0,-2,dx,5);ctx.restore()}
+  const v=insetY+((j+.5)/ch)*(1-2*insetY),l=hhGridPoint(c,u0+(u1-u0)*insetX,v0+(v1-v0)*v),r=hhGridPoint(c,u1-(u1-u0)*insetX,v0+(v1-v0)*v);
+  for(let k=0;k<cw;k++){
+   const u=(k+.5)/cw,x=(l.x+(r.x-l.x)*u)*(sw-1),y=(l.y+(r.y-l.y)*u)*(sh-1),ix=Math.floor(x),iy=Math.floor(y),fx=x-ix,fy=y-iy;
+   const g=Math.round((1-fy)*((1-fx)*gray(ix,iy)+fx*gray(ix+1,iy))+fy*((1-fx)*gray(ix,iy+1)+fx*gray(ix+1,iy+1))),p=(j*cw+k)*4;
+   dest.data[p]=dest.data[p+1]=dest.data[p+2]=g;dest.data[p+3]=255;
+  }
  }
+ ctx.putImageData(dest,pad,pad);
  const im=ctx.getImageData(0,0,out.width,out.height),data=im.data;let lo=255,hi=0;const hist=new Uint32Array(256);
  for(let i=0;i<data.length;i+=4){const g=Math.round(.299*data[i]+.587*data[i+1]+.114*data[i+2]);hist[g]++}
  let count=0,total=data.length/4;for(let k=0;k<256;k++){count+=hist[k];if(count>=total*.025){lo=k;break}}
@@ -413,7 +418,7 @@ function hhFormPhotoPicker(onRows,outerAlive,status){
  align.onclick=()=>{if(busy||!source)return;corners=[];stage=0;redraw()};
  view.addEventListener("pointerup",e=>{if(stage<0||busy||!source)return;const rect=view.getBoundingClientRect();corners.push({x:Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width)),y:Math.max(0,Math.min(1,(e.clientY-rect.top)/rect.height))});stage++;if(stage===4)stage=-1;redraw()});
  for(const e of [count.e,first.e,second.e])e.addEventListener("input",redraw);
- function reset(){revision++;if(source){source.width=source.height=1;source=null}corners=[];stage=-1;panel.hidden=true;cam.value=input.value="";view.width=view.height=1}
+ function reset(){revision++;if(source){delete source.hhPixels;source.width=source.height=1;source=null}corners=[];stage=-1;panel.hidden=true;cam.value=input.value="";view.width=view.height=1}
  discard.onclick=()=>{reset();status.textContent="Fotografía retirada."};
  async function load(file){
   cam.value=input.value="";if(!file||busy||!active)return;
@@ -442,7 +447,7 @@ function nominalListCapture(reach,alive){
  add.type=clear.type="button";const actions=node("div",null,"actions");
  function pick(label,inp){const b=node("button",label,"btn");b.type="button";b.onclick=()=>inp.click();actions.append(b);return b}
  const camBtn=pick("Tomar foto de la lista",camera),galBtn=pick("Adjuntar listas",gallery);actions.append(add,clear);
- box.append(node("h3","Lista de participantes · Nombre, apellido y edad"),node("p","Usa únicamente nombres inventados durante la validación. Las fotos, nombres y cédulas se mantienen en la memoria de este dispositivo; no se envían a Supabase ni se incorporan al PDF. Las cantidades sí se guardan.","section-caption"),actions,camera,gallery,status,summary,table,confirmation,node("p","Si no aparece sexo en la lista, queda sin informar. Selecciónalo solo si el dato está disponible. La recurrencia nominal aún no está habilitada.","section-caption"));
+ box.append(node("h3","Lista de participantes · Nombre, apellido, cédula y edad"),node("p","Usa únicamente nombres inventados durante la validación. Las fotos, nombres y cédulas se mantienen en la memoria de este dispositivo; no se envían a Supabase ni se incorporan al PDF. Las cantidades sí se guardan.","section-caption"),actions,camera,gallery,status,summary,table,confirmation,node("p","Si no aparece sexo en la lista, queda sin informar. Selecciónalo solo si el dato está disponible. La recurrencia nominal aún no está habilitada.","section-caption"));
  const validAge=r=>Number.isInteger(r.age)&&r.age>=0&&r.age<=120;
  const complete=r=>!!r.name.trim()&&(r.sourceRow!=null||!!r.surname.trim())&&validAge(r);
  function recalc(){const eligible=rows.filter(complete),aged=rows.filter(validAge);reach.fill(aged);summary.textContent=aged.length+" edades contabilizadas · "+eligible.length+" filas completas · "+(rows.length-eligible.length)+" filas por revisar";confirmed.checked=false}
@@ -451,7 +456,7 @@ function nominalListCapture(reach,alive){
   for(const [i,r] of rows.entries()){
    const card=node("section",null,"card"),header=node("div",null,"actions"),label=node("strong","Participante "+(i+1)),remove=node("button","Quitar fila","btn secondary"),fields=node("div",null,"grid"),name=fieldControl(r.sourceRow!=null?"Nombre y apellido (como figura en la planilla)":"Nombre","text"),surname=fieldControl("Apellido","text"),doc=fieldControl("Cédula (opcional, solo revisión local)","text"),age=fieldControl("Edad","number"),sex=fieldControl("Sexo","select",[["unknown","Sin informar"],["female","Femenino"],["male","Masculino"]]),state=node("p",null,"section-caption");
    remove.type="button";remove.onclick=()=>{rows.splice(i,1);render();recalc()};header.append(label,remove);name.e.value=r.name;surname.e.value=r.surname;doc.e.value=r.document??"";doc.e.maxLength=18;doc.e.inputMode="numeric";name.e.maxLength=surname.e.maxLength=120;age.e.min="0";age.e.max="120";age.e.step="1";age.e.inputMode="numeric";age.e.value=r.age??"";sex.e.value=r.sex;
-   function describe(){state.textContent=complete(r)?"Fila completa · verificar con la lista original":"Fila incompleta · corrige nombre, apellido o edad";if(r.confidence!=null&&r.confidence<65)state.textContent+=" · lectura de baja confianza"}
+   function describe(){state.textContent=complete(r)?"Fila completa · verificar con la lista original":"Fila incompleta · revisa el nombre y la edad";if((r.confidence!=null&&r.confidence<65)||(r.ageConfidence!=null&&r.ageConfidence<65))state.textContent+=" · lectura de baja confianza"}
    function edit(){r.name=name.e.value;r.surname=surname.e.value;r.document=doc.e.value;r.age=age.e.value===""?null:Number(age.e.value);r.sex=sex.e.value;describe();recalc()}
    for(const e of [name.e,surname.e,doc.e,age.e])e.addEventListener("input",edit);sex.e.addEventListener("change",edit);fields.append(name.l);if(r.sourceRow==null)fields.append(surname.l);if(r.sourceRow!=null)fields.append(doc.l);fields.append(age.l,sex.l);describe();card.append(header,fields,state);
    if(r.cellPreviews?.length){const d=node("details"),pics=node("div",null,"hh-cell-previews");d.append(node("summary","Comparar con las celdas originales"));for(const cell of r.cellPreviews){const fig=node("figure"),im=node("img");im.src=cell.url;im.alt=({name:"Nombre y apellido",document:"Cédula",age:"Edad"})[cell.kind];fig.append(im,node("figcaption",im.alt));pics.append(fig)}d.append(pics);card.append(d)}
