@@ -481,7 +481,7 @@ function hhParseAIImport(text){
   return {name,surname:"",document:doc,age,sex:sex==="F"?"female":sex==="M"?"male":"unknown",sourceRow:i+1,aiReview:r.revisar===true||!name||age===null,raw:"",confidence:null};
  });
 }
-async function hhNemotronRequest(payload){
+async function hhQwenRequest(payload){
  if(!accessToken)throw Error("session");
  const r=await fetch(BASE+"/functions/v1/humanhub-qwen-pilot",{method:"POST",headers:{apikey:KEY,Authorization:"Bearer "+accessToken,"Content-Type":"application/json"},body:JSON.stringify(payload),cache:"no-store",credentials:"omit",referrerPolicy:"no-referrer",redirect:"error"});
  const b=await r.json().catch(()=>({error:"unavailable"}));if(!r.ok){const e=Error(b.error||"unavailable");e.remaining=b.remaining;throw e}return b
@@ -502,28 +502,28 @@ function nominalListCapture(reach,alive){
   processBtn.type="button";processBtn.disabled=true;buttons.append(processBtn);
   const sample=node("pre","01 | Participante Ensayo 01 | 00000001 | 24 | F\n02 | Participante Ensayo 02 | 00000002 | 31 | M\n03 | Participante Ensayo 03 | 00000003 | 19 | F\n04 | Participante Ensayo 04 | 00000004 | 42 | M","section-caption");
   sample.style.whiteSpace="pre-wrap";sample.style.fontSize="12px";sample.style.padding="10px";sample.style.background="#f7f9fc";sample.style.borderRadius="8px";sample.style.overflowX="auto";
-  qb.append(node("h3","Lectura de lista con IA · prueba controlada"),node("p","Nemotron 3.5 Super VL procesará únicamente una planilla ficticia fija integrada en el servidor. No se aceptan ni transmiten fotografías cargadas por usuarios. NVIDIA puede registrar esta muestra para mejorar sus productos; nunca introduzcas datos reales en esta prueba.","section-caption"),sample,buttons,state);
+  qb.append(node("h3","Lectura de lista con IA · prueba controlada"),node("p","Qwen3-VL procesará únicamente una planilla ficticia fija integrada en el servidor. No se aceptan ni transmiten fotografías cargadas por usuarios. No introduzcas datos reales en esta prueba.","section-caption"),sample,buttons,state);
   box.insertBefore(qb,actions);
   const sync=()=>{processBtn.disabled=!ready||aiBusy};
   aiReset=()=>{sync()};
-  const labels={not_configured:"Falta configurar la clave de OpenRouter.",invalid_key:"La clave de OpenRouter no fue aceptada.",no_free_model:"Nemotron gratuito no está disponible. No se envió la muestra.",provider_unavailable:"NVIDIA no está disponible. No se intentará otro proveedor ni un modelo de pago.",provider_limit:"NVIDIA alcanzó su límite temporal.",quota:"Se alcanzó el límite de pruebas.",invalid_result:"La respuesta no coincide con la muestra ficticia y fue rechazada.",incomplete:"La respuesta del modelo llegó incompleta.",session:"La sesión venció. Inicia sesión nuevamente.",manager:"Esta prueba está disponible solo para gerencia.",unavailable:"No se pudo conectar con el servicio."};
+  const labels={not_configured:"Falta configurar la clave de OpenRouter.",invalid_key:"La clave de OpenRouter no fue aceptada.",model_price_unavailable:"Qwen3-VL no está disponible dentro del límite de precio. No se envió la muestra.",provider_unavailable:"Ningún proveedor de Qwen3-VL respondió. No se cambiará a otro modelo.",provider_limit:"Los proveedores de Qwen3-VL alcanzaron su límite temporal.",credits:"No hay saldo suficiente en OpenRouter. Añade créditos para continuar.",cost_guard:"El coste reportado superó el límite previsto; la respuesta fue descartada.",quota:"Se alcanzó el límite de pruebas.",invalid_result:"La respuesta no coincide con la muestra ficticia y fue rechazada.",incomplete:"La respuesta del modelo llegó incompleta.",session:"La sesión venció. Inicia sesión nuevamente.",manager:"Esta prueba está disponible solo para gerencia.",unavailable:"No se pudo conectar con el servicio."};
   async function process(){
    if(!ready||aiBusy||reading||gridPicker?.isBusy()||!active)return;
    const warning=rows.length
     ?"Esta prueba reemplazará la lista actual con cuatro filas ficticias. No se enviará ninguna fotografía tuya. ¿Continuar?"
     :"Se procesará únicamente la planilla ficticia fija del sistema. No se enviará ninguna fotografía tuya. ¿Continuar?";
    if(!confirm(warning))return;
-   aiBusy=true;const generation=++revision;sync();state.textContent="Procesando la muestra ficticia con Nemotron…";confirmed.checked=false;
+   aiBusy=true;const generation=++revision;sync();state.textContent="Procesando la muestra ficticia con Qwen3-VL…";confirmed.checked=false;
    try{
-    const r=await hhNemotronRequest({action:"recognize",synthetic:true});if(!alive()||!active||generation!==revision)return;
-    if(r.testOnly!==true||r.model!=="nvidia/nemotron-3.5-super-vl:free")throw Error("invalid_result");
+    const r=await hhQwenRequest({action:"recognize",synthetic:true});if(!alive()||!active||generation!==revision)return;
+    if(r.testOnly!==true||r.model!=="qwen/qwen3-vl-235b-a22b-instruct")throw Error("invalid_result");
     const next=hhParseAIImport(JSON.stringify(r.list));rows=next;unresolved=false;render();recalc();
-    state.textContent=next.length+" filas ficticias reconocidas por Nemotron. Revisa el resultado.";
+    state.textContent=next.length+" filas ficticias reconocidas por Qwen3-VL. Proveedor: "+(r.provider||"OpenRouter")+" · coste reportado: "+(typeof r.costUsd==="number"?"US$"+r.costUsd.toFixed(6):"no informado")+". Revisa el resultado.";
    }catch(e){if(alive()&&active&&generation===revision)state.textContent=labels[e.message]||"No se pudo procesar la muestra. No se utilizará ningún modelo de pago."}
    finally{aiBusy=false;sync()}
   }
   processBtn.onclick=()=>process();
-  (async()=>{try{const r=await hhNemotronRequest({action:"status"});if(!alive()||!active)return;ready=r.configured===true&&r.testOnly===true&&r.model==="nvidia/nemotron-3.5-super-vl:free";state.textContent=ready?"Conexión lista · Nemotron 3.5 Super VL. Solo se procesará la muestra ficticia fija.":"Falta configurar OpenRouter o el servicio no está en modo de prueba."; }catch(e){ready=false;state.textContent=labels[e.message]||"No se pudo comprobar la conexión."}finally{sync()}})();
+  (async()=>{try{const r=await hhQwenRequest({action:"status"});if(!alive()||!active)return;ready=r.configured===true&&r.testOnly===true&&r.model==="qwen/qwen3-vl-235b-a22b-instruct";state.textContent=ready?"Conexión lista · Qwen3-VL 235B. Solo se procesará la muestra ficticia fija.":"Falta configurar OpenRouter o el servicio no está en modo de prueba."; }catch(e){ready=false;state.textContent=labels[e.message]||"No se pudo comprobar la conexión."}finally{sync()}})();
  }
 
  const validAge=r=>Number.isInteger(r.age)&&r.age>=0&&r.age<=120;
