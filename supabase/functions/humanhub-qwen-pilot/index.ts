@@ -42,7 +42,7 @@ async function bounded(req, limit) {
 }
 function validOutput(raw) {
   if (typeof raw !== "string" || raw.length > 12000) throw Error("output");
-  const clean = raw.trim().replace(/^\`\`\`(?:json)?\\s*/i, "").replace(/\\s*\`\`\`$/, "");
+  const clean = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
   const parsed = JSON.parse(clean);
   if (!parsed || parsed.version !== 1 || Object.keys(parsed).some(k => !["version", "participantes"].includes(k)) ||
       !Array.isArray(parsed.participantes) || parsed.participantes.length !== EXPECTED.length) throw Error("output");
