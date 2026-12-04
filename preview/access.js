@@ -174,9 +174,9 @@ function reachFields(){
  const sg=node("div",null,"grid");for(const [k,label] of HH_SUPPLIES){const x=fieldControl(label+" · unidades","number");x.e.min="0";x.e.max="99999";x.e.step="1";x.e.inputMode="numeric";x.e.value="0";supplies[k]=x.e;sg.append(x.l)}
  const otherSupply=fieldControl("Nombre de otro insumo","text");otherSupply.e.maxLength=120;
  section.append(matrix,count,node("h3","Condiciones de vulnerabilidad"),node("p","Deja vacío si no se dispone del dato. Escribe 0 solo cuando se haya comprobado que no hubo casos.","section-caption"),vg,node("h3","Insumos entregados"),sg,otherSupply.l);
- return {section,fill(rows){for(const e of Object.values(controls))e.value="0";for(const r of rows){const a=r.age,age=a==null?"unknown":a<=2?"0-2":a<=5?"3-5":a<=9?"6-9":a<=13?"10-13":a<=17?"14-17":a<=59?"18-59":"60plus",sex=r.sex==="female"?"f":r.sex==="male"?"m":"u";const e=controls[age+"_"+sex];e.value=String(Number(e.value)+1)}refresh()},get(){const age_sex=Object.fromEntries(Object.entries(controls).map(([k,e])=>[k,Number(e.value||0)])),total=Object.values(age_sex).reduce((a,b)=>a+b,0),vulnerabilities=Object.fromEntries(Object.entries(vulns).map(([k,e])=>[k,e.value===""?null:Number(e.value)]));
+ return {section,fill(rows,lock=false){for(const e of Object.values(controls)){e.value="0";e.readOnly=lock}for(const r of rows){const a=r.age,age=!Number.isInteger(a)||a<0||a>120?"unknown":a<=2?"0-2":a<=5?"3-5":a<=9?"6-9":a<=13?"10-13":a<=17?"14-17":a<=59?"18-59":"60plus",sex=r.sex==="female"?"f":r.sex==="male"?"m":"u";const e=controls[age+"_"+sex];e.value=String(Number(e.value)+1)}refresh()},get(){const age_sex=Object.fromEntries(Object.entries(controls).map(([k,e])=>[k,Number(e.value||0)])),total=Object.values(age_sex).reduce((a,b)=>a+b,0),vulnerabilities=Object.fromEntries(Object.entries(vulns).map(([k,e])=>[k,e.value===""?null:Number(e.value)]));
  if(total>10000||Object.values(age_sex).some(v=>!Number.isInteger(v)||v<0)||Object.values(vulnerabilities).some(v=>v!==null&&(!Number.isInteger(v)||v<0||v>total)))throw Error("Revisa el total de participantes y las condiciones de vulnerabilidad.");
- const items=HH_SUPPLIES.flatMap(([k,label])=>{const q=Number(supplies[k].value||0);if(!Number.isInteger(q)||q<0||q>99999)throw Error("Revisa la cantidad de insumos.");if(q===0)return [];const name=k==="other"?otherSupply.e.value.trim():label;if(!name)throw Error("Especifica el nombre del otro insumo.");return [{type:k,label:name,quantity:q}]});return {age_sex,vulnerabilities,supplies:items}},clear(){for(const e of Object.values(controls))e.value="0";for(const e of Object.values(vulns))e.value="";for(const e of Object.values(supplies))e.value="0";otherSupply.e.value="";refresh()}};
+ const items=HH_SUPPLIES.flatMap(([k,label])=>{const q=Number(supplies[k].value||0);if(!Number.isInteger(q)||q<0||q>99999)throw Error("Revisa la cantidad de insumos.");if(q===0)return [];const name=k==="other"?otherSupply.e.value.trim():label;if(!name)throw Error("Especifica el nombre del otro insumo.");return [{type:k,label:name,quantity:q}]});return {age_sex,vulnerabilities,supplies:items}},clear(){for(const e of Object.values(controls)){e.value="0";e.readOnly=false}for(const e of Object.values(vulns))e.value="";for(const e of Object.values(supplies))e.value="0";otherSupply.e.value="";refresh()}};
 }
 function metricDetail(m){const section=node("div",null,"reach-summary");section.append(metricCards([["Sesiones validadas",m.sessions??"N/D"],["Asistencias registradas",numberOrMissing(m.attendances)],["Reportes con desagregados",m.reports_with_reach??"N/D"],["Personas únicas","N/D"]]),node("p","Asistencias: suma de participaciones; una persona puede aparecer en varias sesiones. N/D indica que el dato no está disponible.","section-caption"));
  const a=m.age_sex??{};if(Object.keys(a).length)section.append(node("h3","Edad y sexo"),dataTable(["Edad","Femenino","Masculino","Sin informar"],HH_AGES.map(([k,l])=>[l,...HH_SEX.map(([x])=>numberOrMissing(a[k+"_"+x]))])));
@@ -489,33 +489,33 @@ async function hhGeminiRequest(payload){
 function nominalListCapture(reach,alive){
  const isManager=projects.some(p=>p.project_code==="EDUCO-SANDBOX"&&p.member_role==="manager");
  const box=node("section",null,"card"),status=node("p",null,"status"),table=node("div"),summary=node("p",null,"reach-total"),camera=node("input"),gallery=node("input"),confirmation=node("label",null,"check"),confirmed=node("input"),add=node("button","Añadir participante","btn secondary"),clear=node("button","Limpiar lista","btn secondary");
- let rows=[],reading=false,revision=0,active=true,unresolved=false,gridPicker=null,aiBusy=false,aiReset=()=>{};
+ let rows=[],reading=false,revision=0,active=true,unresolved=false,gridPicker=null,aiBusy=false,aiReset=()=>{},testMode=false,syncTest=()=>{};
  for(const e of [camera,gallery]){e.type="file";e.accept="image/*";e.hidden=true}camera.setAttribute("capture","environment");gallery.multiple=true;
  confirmed.type="checkbox";confirmation.append(confirmed,document.createTextNode(" Confirmo que revisé cada fila y que esta lista de ensayo no contiene datos reales."));
  add.type=clear.type="button";const actions=node("div",null,"actions");
  function pick(label,inp){const b=node("button",label,"btn");b.type="button";b.onclick=()=>inp.click();return b}
- const camBtn=pick("Tomar foto de la lista",camera),galBtn=pick("Adjuntar listas",gallery);if(!isManager)actions.append(camBtn,galBtn);actions.append(add,clear);
- box.append(node("h3","Lista de participantes"),node("p","Revisa los datos reconocidos y corrige cualquier error antes de confirmar.","section-caption"),actions,camera,gallery,status,summary,table,confirmation);
+ const camBtn=pick("Tomar foto de la lista",camera),galBtn=pick("Adjuntar listas",gallery);actions.append(camBtn,galBtn,add,clear);
+ box.append(node("h3","Lista de participantes"),node("p","Revisa los datos reconocidos y corrige cualquier error antes de confirmar.","section-caption"),node("p","Las fotografías que selecciones se leen localmente en el dispositivo. La lectura externa de listas identificables sigue deshabilitada.","section-caption"),actions,camera,gallery,status,summary,table,confirmation);
  if(isManager){
-  const qb=node("section",null,"card"),state=node("p","Comprobando Gemini…","status"),processBtn=node("button","Procesar foto de prueba","btn"),resultBox=node("div");
+  const qb=node("section",null,"card"),state=node("p","Comprobando Gemini…","status"),processBtn=node("button","Procesar foto de prueba","btn"),resultBox=node("div");resultBox.setAttribute("role","status");
   let ready=false;
   processBtn.type="button";processBtn.disabled=true;
-  qb.append(node("h3","Lectura con Gemini"),node("p","Prueba de conexión con una imagen de ensayo integrada. Las fotos personales no se envían a Google. El resultado no modifica el reporte.","section-caption"),processBtn,state,resultBox);
+  qb.append(node("h3","Lectura con Gemini"),node("p","La imagen fija de ensayo llena la lista editable y la tabla de edad y sexo. No se permite enviar ni descargar el reporte hasta limpiar la prueba. Las fotos personales no se envían a Google.","section-caption"),processBtn,state,resultBox);
   box.insertBefore(qb,actions);
-  const sync=()=>{processBtn.disabled=!ready||aiBusy};
-  aiReset=()=>{resultBox.replaceChildren();sync()};
+  const sync=()=>{processBtn.disabled=!ready||aiBusy||reading||!!gridPicker?.isBusy();for(const e of [camBtn,galBtn,add])e.disabled=reading||aiBusy||testMode;clear.disabled=reading||aiBusy};
+  syncTest=sync;aiReset=()=>{resultBox.replaceChildren();sync()};
   const labels={not_configured:"Falta GEMINI_API_KEY en Supabase.",invalid_key:"Google rechazó la clave o sus permisos. Verifica la facturación y el proyecto.",model_unavailable:"Modelo Gemini no disponible.",provider_limit:"Límite temporal de Gemini alcanzado.",credits:"Verifica el saldo de Google AI Studio.",quota:"Se alcanzó el límite de pruebas.",invalid_result:"La lectura no coincide con la imagen de ensayo.",request_invalid:"Google rechazó el formato de solicitud.",session:"Inicia sesión nuevamente.",manager:"Solo gerencia.",unavailable:"No se pudo conectar.",provider_unavailable:"Gemini no respondió. Revisa facturación y disponibilidad."};
   processBtn.onclick=async()=>{
-   if(!ready||aiBusy||!active)return;
-   if(!confirm("Procesar la imagen de ensayo con Gemini. Puede consumir saldo de Google. No se enviará ninguna fotografía tuya."))return;
+   if(!ready||aiBusy||reading||gridPicker?.isBusy()||!active)return;
+   if(rows.length&&!testMode){state.textContent="Limpia la lista actual antes de iniciar una prueba.";return}
+   if(!confirm("La muestra ficticia reemplazará los desagregados de edad y sexo. No podrá enviarse ni descargarse. Puede consumir saldo de Google. ¿Continuar?"))return;
    aiBusy=true;const generation=++revision;sync();resultBox.replaceChildren();state.textContent="Procesando con Gemini…";
    try{
     const r=await hhGeminiRequest({action:"recognize",synthetic:true});if(!alive()||!active||generation!==revision)return;
     if(r.testOnly!==true||!["gemini-3.5-flash-lite","gemini-3.6-flash"].includes(r.model))throw Error("invalid_result");
     const next=hhParseAIImport(JSON.stringify(r.list));
-    const t=node("table"),head=node("thead"),hr=node("tr"),body=node("tbody");for(const col of ["Nombre y apellido","Cédula","Edad","Sexo"])hr.append(node("th",col));head.append(hr);
-    for(const row of next){const tr=node("tr");for(const val of [row.name,row.document,String(row.age??""),row.sex==="female"?"F":row.sex==="male"?"M":"—"])tr.append(node("td",val));body.append(tr)}
-    t.style.width="100%";t.style.fontSize="12px";t.append(head,body);const scroll=node("div");scroll.style.overflowX="auto";scroll.append(t);resultBox.append(scroll);
+    testMode=true;rows=next;unresolved=false;render();recalc();
+    resultBox.append(node("p","ENSAYO ACTIVO · La tabla inferior contiene datos ficticios. Pulsa Limpiar lista antes de elaborar, enviar o descargar un reporte.","notice"));
     state.textContent=next.length+" filas verificadas · "+r.model+" · "+(Array.isArray(r.usage)?r.usage.map(x=>x.model+": "+(x.input??"?")+" entrada / "+(x.output??"?")+" salida / "+(x.thinking??"?")+" razonamiento").join("; "):"consumo no informado");
    }catch(e){if(alive()&&active&&generation===revision)state.textContent=labels[e.message]||"No se pudo procesar la muestra."}
    finally{aiBusy=false;sync()}
@@ -525,7 +525,7 @@ function nominalListCapture(reach,alive){
 
  const validAge=r=>Number.isInteger(r.age)&&r.age>=0&&r.age<=120;
  const complete=r=>!!r.name.trim()&&(r.sourceRow!=null||!!r.surname.trim())&&validAge(r);
- function recalc(){const eligible=rows.filter(complete),aged=rows.filter(validAge);reach.fill(aged);summary.textContent=rows.length+" filas · "+aged.length+" edades contabilizadas · "+(rows.length-aged.length)+" edades pendientes · "+eligible.length+" filas completas";confirmed.checked=false}
+ function recalc(){const eligible=rows.filter(complete),aged=rows.filter(validAge);reach.fill(rows,rows.length>0||testMode);summary.textContent=(testMode?"ENSAYO · ":"")+rows.length+" filas · "+aged.length+" edades informadas · "+(rows.length-aged.length)+" edades pendientes · "+eligible.length+" filas completas";confirmed.checked=false;syncTest()}
  function render(){
   table.replaceChildren();
   if(rows.length)table.append(node("h3","Lista editable de participantes"));
@@ -540,11 +540,11 @@ function nominalListCapture(reach,alive){
   }
   if(!rows.length)table.append(node("p","Todavía no hay participantes en la lista.","section-caption"));
  }
- function reset(){revision++;aiReset();gridPicker?.clear();rows=[];unresolved=false;confirmed.checked=false;status.textContent="";camera.value=gallery.value="";render();recalc()}
+ function reset(){revision++;testMode=false;gridPicker?.clear();rows=[];unresolved=false;confirmed.checked=false;status.textContent="";camera.value=gallery.value="";render();recalc();aiReset()}
  async function read(files){
-  const batch=Array.from(files);camera.value=gallery.value="";if(!batch.length||reading||!active)return;
+  const batch=Array.from(files);camera.value=gallery.value="";if(!batch.length||reading||aiBusy||testMode||!active)return;
   if(batch.length>10){status.textContent="Máximo 10 fotos por carga.";return}
-  reading=true;const id=++revision;for(const e of [camBtn,galBtn,add,clear])e.disabled=true;status.textContent="Analizando las columnas de la lista…";confirmed.checked=false;
+  reading=true;syncTest();const id=++revision;for(const e of [camBtn,galBtn,add,clear])e.disabled=true;status.textContent="Analizando las columnas de la lista…";confirmed.checked=false;
   try{
    const results=await ocrLocalPhotos(batch,t=>{if(alive()&&id===revision)status.textContent=t},()=>alive()&&active&&id===revision);
    if(!alive()||!active||id!==revision)return;
@@ -552,13 +552,13 @@ function nominalListCapture(reach,alive){
    if(!extracted.length){unresolved=true;status.textContent="No se identificaron filas. Repite la foto o añade las filas manualmente; no se han inventado datos.";return}
    if(rows.length+extracted.length>100){status.textContent="Máximo 100 filas por sesión. Retira filas o usa otra sesión.";unresolved=true;return}
    rows.push(...extracted);unresolved=false;render();recalc();status.textContent="Se extrajeron "+extracted.length+" filas. Revisa la tabla; las cantidades se actualizan al corregirla.";
-  }catch(e){if(alive()&&id===revision){unresolved=true;status.textContent="No se pudo analizar la foto. "+(e.message||"Intenta nuevamente.")}}finally{reading=false;for(const e of [camBtn,galBtn,add,clear])e.disabled=false}
+  }catch(e){if(alive()&&id===revision){unresolved=true;status.textContent="No se pudo analizar la foto. "+(e.message||"Intenta nuevamente.")}}finally{reading=false;for(const e of [camBtn,galBtn,add,clear])e.disabled=false;syncTest()}
  }
  camera.onchange=()=>read(camera.files);gallery.onchange=()=>read(gallery.files);
- add.onclick=()=>{if(rows.length>=100){status.textContent="Máximo 100 filas por sesión.";return}rows.push({name:"",surname:"",age:null,sex:"unknown",raw:"",confidence:null});unresolved=false;render();recalc()};
- clear.onclick=reset;if(!isManager){gridPicker=hhFormPhotoPicker((next,key)=>{const otherRows=rows.filter(r=>r.photoKey!==key);if(otherRows.length+next.length>100){unresolved=true;status.textContent="La lista supera 100 filas. Retira filas antes de continuar.";return}rows=[...otherRows,...next.map(r=>({...r,photoKey:key}))];unresolved=false;render();recalc()},()=>alive()&&active,status);const legacy=node("details",null,"card");legacy.append(node("summary","Método alternativo: cámara y OCR local"),node("p","Lectura local en este dispositivo.","section-caption"),gridPicker.box,camBtn,galBtn);box.insertBefore(legacy,actions)}
+ add.onclick=()=>{if(testMode||aiBusy||reading)return;if(rows.length>=100){status.textContent="Máximo 100 filas por sesión.";return}rows.push({name:"",surname:"",age:null,sex:"unknown",raw:"",confidence:null});unresolved=false;render();recalc()};
+ clear.onclick=reset;if(!isManager){gridPicker=hhFormPhotoPicker((next,key)=>{const otherRows=rows.filter(r=>r.photoKey!==key);if(otherRows.length+next.length>100){unresolved=true;status.textContent="La lista supera 100 filas. Retira filas antes de continuar.";return}rows=[...otherRows,...next.map(r=>({...r,photoKey:key}))];unresolved=false;render();recalc()},()=>alive()&&active,status);const legacy=node("details",null,"card");legacy.append(node("summary","Método alternativo: lectura por celdas"),node("p","Lectura local en este dispositivo.","section-caption"),gridPicker.box);box.insertBefore(legacy,actions)}
 render();
- return {box,clear:reset,setActive(v){active=v;revision++;gridPicker?.setActive(v);box.hidden=!v;if(v){render();recalc()}},getRows(){if(aiBusy||reading||gridPicker?.isBusy())throw Error("Espera a que termine la lectura de la lista.");if(unresolved)throw Error("Repite la lectura o limpia la lista no reconocida.");if(!rows.length)return null;if(rows.some(r=>!complete(r))||!confirmed.checked)throw Error("Revisa las filas incompletas y confirma la lista antes de enviar.");const docs=rows.map(r=>(r.document??"").replace(/\D/g,"")).filter(Boolean);if(new Set(docs).size!==docs.length)throw Error("Hay cédulas repetidas. Revisa la lista; no se eliminarán registros automáticamente.");const keys=rows.map(r=>(r.name+" "+r.surname).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/\s+/g," ").trim()+"|"+r.age);if(new Set(keys).size!==keys.length)throw Error("Hay coincidencias de nombre y edad. Revisa si la lista contiene registros duplicados antes de continuar.");reach.fill(rows);return null},scopeChanged(){}};
+ return {box,clear:reset,setActive(v){active=v;revision++;gridPicker?.setActive(v);box.hidden=!v;if(v){render();recalc()}},assertNotDemo(){if(testMode||aiBusy)throw Error("Limpia la prueba de Gemini antes de enviar o descargar un reporte.")},getRows(){this.assertNotDemo();if(aiBusy||reading||gridPicker?.isBusy())throw Error("Espera a que termine la lectura de la lista.");if(unresolved)throw Error("Repite la lectura o limpia la lista no reconocida.");if(!rows.length)return null;if(rows.some(r=>!complete(r))||!confirmed.checked)throw Error("Revisa las filas incompletas y confirma la lista antes de enviar.");const docs=rows.map(r=>(r.document??"").replace(/\D/g,"")).filter(Boolean);if(new Set(docs).size!==docs.length)throw Error("Hay cédulas repetidas. Revisa la lista; no se eliminarán registros automáticamente.");const keys=rows.map(r=>(r.name+" "+r.surname).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/\s+/g," ").trim()+"|"+r.age);if(new Set(keys).size!==keys.length)throw Error("Hay coincidencias de nombre y edad. Revisa si la lista contiene registros duplicados antes de continuar.");reach.fill(rows,true);return null},scopeChanged(){}};
 }
 function codedListCapture(project,reach,getScope,alive,canSave){
  const box=node("section",null,"card"),input=node("input"),status=node("p",null,"status"),area=fieldControl("Texto transcrito o revisión manual","textarea"),result=node("div");
@@ -607,7 +607,7 @@ function localListCapture(project,reach,getScope,alive,canSave){
  const current=()=>mode.e.value==="coded"?coded:nominal;
  coded.box.hidden=true;box.append(node("h2","2. Fotografía y lectura de listas"),mode.l,nominal.box,coded.box);
  let previous="nominal";mode.e.onchange=()=>{const selected=mode.e.value;if(!confirm("Cambiar el formato descarta la lista actual. ¿Continuar?")){mode.e.value=previous;return}nominal.clear();coded.clear();nominal.setActive(selected==="nominal");coded.box.hidden=selected!=="coded";reach.fill([]);previous=selected};
- return {box,clear(){nominal.clear();coded.clear()},getRows(){return current().getRows()},scopeChanged(){current().scopeChanged()}};
+ return {box,clear(){nominal.clear();coded.clear()},assertNotDemo(){nominal.assertNotDemo()},getRows(){nominal.assertNotDemo();return current().getRows()},scopeChanged(){current().scopeChanged()}};
 }
 async function openPilot(project,mode){
  const epoch=authEpoch,pe=++panelEpoch,panel=$("pilot-panel");if(!accessToken)return;
@@ -667,7 +667,7 @@ async function openPilot(project,mode){
    const exportStatus=node("p",null,"status");exportActions.append(button,draftPdf,recentPdf);form.append(node("h2","4. Guardar y descargar"),exportActions,exportStatus);
    let lastSubmitted=null;
    function currentContent(o,reach){const content=node("div");content.append(node("p","Actividad: "+o.activity_label+" · "+o.logical_code),node("p","Fecha: "+day.e.value+" · Turno: "+shift.e.value+" · Sesión: "+slot.e.value),node("h3","Estrategia"),node("p",strategy.e.value),node("h3","Resultados observados"),node("p",outcome.e.value||"No informado"),node("h3","Dificultades"),node("p",challenges.e.value||"No informadas"),reportReachDetail({...reach,attendances:Object.values(reach.age_sex).reduce((a,b)=>a+b,0),other_activity:other.e.value}));return content}
-   draftPdf.onclick=()=>{try{const o=opts[Number(activity.e.value)];if(activity.e.value===""||!o||o.phase!==phase.e.value)throw Error("Selecciona proyecto y actividad antes de descargar.");const reach=reachForm.get(),photos=picker.get();savePdfReport("Borrador no enviado",projectPhase(o.phase),currentContent(o,reach),photos);exportStatus.textContent="Borrador generado. Aún no se ha enviado a Coordinación."}catch(e){exportStatus.textContent=e.message||"No se pudo generar el PDF."}};
+   draftPdf.onclick=()=>{try{capture.assertNotDemo();const o=opts[Number(activity.e.value)];if(activity.e.value===""||!o||o.phase!==phase.e.value)throw Error("Selecciona proyecto y actividad antes de descargar.");const reach=reachForm.get(),photos=picker.get();savePdfReport("Borrador no enviado",projectPhase(o.phase),currentContent(o,reach),photos);exportStatus.textContent="Borrador generado. Aún no se ha enviado a Coordinación."}catch(e){exportStatus.textContent=e.message||"No se pudo generar el PDF."}};
    recentPdf.onclick=()=>{if(!lastSubmitted)return;try{savePdfReport("Reporte enviado a coordinación",lastSubmitted.subtitle,lastSubmitted.content,lastSubmitted.photos);exportStatus.textContent="PDF del reporte enviado generado."}catch(e){exportStatus.textContent=e.message||"No se pudo descargar el PDF."}};
    form.onsubmit=async e=>{e.preventDefault();if(!alive()||!check.checked)return;const o=opts[Number(activity.e.value)];if(!phase.e.value||activity.e.value===""||!o||o.phase!==phase.e.value){status.textContent="Selecciona el proyecto y su actividad.";return}let photos,reach,coded;try{photos=picker.get();coded=capture.getRows();reach=reachForm.get()}catch(err){status.textContent=err.message;return}button.disabled=true;try{await rpc(coded?"hh_submit_coded_activity":"hh_submit_activity",{p_project:project,p_space:o.space_id,p_day:day.e.value,p_shift:shift.e.value,p_slot:Number(slot.e.value),p_phase:o.phase,p_program:o.program_code,p_activity:o.activity_key,p_logical:o.logical_code,p_strategy:strategy.e.value,p_outcome:outcome.e.value,p_challenges:challenges.e.value,p_photos:photos,p_age_sex:reach.age_sex,p_vulnerabilities:reach.vulnerabilities,p_supplies:reach.supplies,p_other:other.e.value,...(coded?{p_rows:coded}:{})});if(alive()){lastSubmitted={subtitle:projectPhase(o.phase),content:currentContent(o,reach),photos};recentPdf.disabled=false;exportStatus.textContent="Reporte enviado. Puedes descargar su PDF aquí.";picker.clear();reachForm.clear();capture.clear();other.e.value="";strategy.e.value=outcome.e.value=challenges.e.value="";check.checked=false;status.textContent="Reporte guardado en PostgreSQL y enviado a coordinación.";await listReports()}}catch{if(alive())status.textContent="No se pudo guardar. Revisa la cantidad de insumos, los desagregados, la descripción de otra actividad y el turno/número de sesión."}finally{if(alive())button.disabled=false}};
    section.append(form,status,output);await listReports();
