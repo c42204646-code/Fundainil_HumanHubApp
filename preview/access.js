@@ -283,7 +283,7 @@ function nominalListCapture(reach,alive){
    const next=parseLocalVision(raw);
    if(!next.length){status.textContent="La IA no detectó filas. Revisa la foto o registra manualmente.";return}
    if(rows.length+next.length>100){status.textContent="La lista supera 100 filas. No se modificó la tabla.";return}
-   rows.push(...next);render();recalc();status.textContent="Se añadieron "+next.length+" filas. Compara cada dato con la lista original y confirma; no se ha guardado todavía.";dropPhoto();
+   rows.push(...next);render();recalc();status.textContent="Se añadieron "+next.length+" filas. Compara cada dato con la fotografía y confirma; no se ha guardado todavía.";file=null;sync();
   }catch(e){if(alive()&&active&&id===epoch)status.textContent=signal.aborted?"Lectura cancelada.":e.name==="NotSupportedError"?"El modelo local de este equipo no admite imágenes. Usa el registro manual.":"No se pudo completar la lectura con IA. La tabla anterior se conserva; puedes intentar otra fotografía o registrar manualmente."}
   finally{try{session?.destroy()}catch{}if(id===epoch){busy=false;controller=null;sync();if(alive()&&active)checkModel()}}
  };
