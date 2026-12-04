@@ -114,42 +114,6 @@ function dataTable(headers,rows){
 }
 
 /* Two optional activity-evidence photos. Re-encode in memory; do not keep original files or metadata. */
-function evidencePicker(container){
- const doc=document, rows=[null,null], states=[], pending=[false,false];
- const el=(tag,text,cls)=>{const e=doc.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
- const grid=el("div",null,"grid"),notice=el("p","Adjunta hasta dos fotografías de materiales o recursos, sin rostros, listas, nombres ni información personal. Formatos JPEG, PNG o WebP. Añade una descripción a cada imagen.","section-caption");container.append(notice,grid);
- const encode=async file=>{
-  if(!["image/jpeg","image/png","image/webp"].includes(file.type)||file.size>10*1024*1024)throw Error("Formato no admitido o archivo superior a 10 MB.");
-  const url=URL.createObjectURL(file);
-  try{
-   const img=new Image();img.src=url;await img.decode();
-   if(!img.naturalWidth||!img.naturalHeight||img.naturalWidth*img.naturalHeight>40000000)throw Error("Imagen demasiado grande.");
-   const canvas=doc.createElement("canvas");let scale=Math.min(1,1200/Math.max(img.naturalWidth,img.naturalHeight));
-   for(let i=0;i<5;i++){
-    canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
-    const ctx=canvas.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0,canvas.width,canvas.height);
-    const data=canvas.toDataURL("image/jpeg",0.75);
-    if(data.startsWith("data:image/jpeg;base64,")&&data.length<=349000)return data;
-    scale*=0.75;
-   }
-   throw Error("No se pudo reducir la imagen.");
-  }finally{URL.revokeObjectURL(url)}
- };
- for(let i=0;i<2;i++){
-  let epoch=0;const box=el("div",null,"upload evidence-slot"),img=el("img",null,"evidence-preview"),caption=el("input"),msg=el("p",null,"section-caption"),buttons=el("div",null,"actions");
-  img.alt="Vista previa de evidencia "+(i+1);img.hidden=true;caption.placeholder="Descripción breve de la actividad";caption.maxLength=240;caption.setAttribute("aria-label","Descripción de foto "+(i+1));caption.hidden=true;
-  const camera=el("input"),gallery=el("input");for(const inp of [camera,gallery]){inp.type="file";inp.accept="image/jpeg,image/png,image/webp";inp.hidden=true}camera.setAttribute("capture","environment");
-  const pick=(text,inp)=>{const b=el("button",text,"btn secondary");b.type="button";b.onclick=()=>inp.click();return b};
-  const clear=el("button","Quitar foto","btn secondary");clear.type="button";clear.hidden=true;
-  const reset=()=>{epoch++;pending[i]=false;rows[i]=null;img.removeAttribute("src");img.hidden=true;caption.value="";caption.hidden=true;clear.hidden=true;msg.textContent="";camera.value=gallery.value=""};
-  clear.onclick=reset;
-  const load=async e=>{const file=e.target.files?.[0];e.target.value="";if(!file)return;reset();const request=++epoch;pending[i]=true;msg.textContent="Preparando fotografía…";try{const data=await encode(file);if(request!==epoch)return;rows[i]=data;img.src=data;img.hidden=false;caption.hidden=false;clear.hidden=false;msg.textContent="Foto lista. Añade una descripción."}catch(err){if(request===epoch)msg.textContent=err.message||"No se pudo leer la foto."}finally{if(request===epoch)pending[i]=false}};
-  camera.onchange=gallery.onchange=load;
-  buttons.append(pick("Tomar foto",camera),pick("Adjuntar",gallery),clear);
-  box.append(el("strong","Evidencia "+(i+1)),img,caption,buttons,camera,gallery,msg);grid.append(box);states.push({caption,reset});
- }
- return {clear:()=>states.forEach(s=>s.reset()),get:()=>{if(pending.some(Boolean))throw Error("Espera a que las fotografías estén listas.");return rows.flatMap((data,i)=>{if(!data)return [];const caption=states[i].caption.value.trim();if(!caption)throw Error("Añade una descripción a cada fotografía.");return [{jpeg:data.split(",")[1],caption}]})}};
-}
 async function appendEvidence(doc,photos){
  if(!photos.length)return;
  const h=document.createElement("h2");h.textContent="Evidencias fotográficas";doc.append(h);
@@ -240,49 +204,6 @@ function consolidatedSection(project,mode,alive){
  async function inbox(){refresh.disabled=true;try{const rows=await rpc("hh_coordination_inbox",{p_project:project});if(!alive())return;list.replaceChildren();if(!rows.length)list.append(node("p","Aún no hay informes remitidos."));for(const r of rows){const item=node("details",null,"handoff"),summary=node("summary",phaseShort(r.phase)+" · "+r.period_start+" a "+r.period_end),dl=node("button","Descargar informe recibido","btn secondary");dl.type="button";dl.onclick=()=>{const content=metricDetail(r.metrics);content.append(node("h3","Narrativa de coordinación"),node("p",r.narrative));savePdfReport("Informe de coordinación remitido",projectPhase(r.phase)+" · "+r.period_start+" a "+r.period_end,content)};const use=node("button","Incorporar narrativa al informe","btn secondary");use.type="button";use.onclick=()=>{if(narrative.e.value.trim()&&!confirm("¿Añadir esta narrativa al texto actual?"))return;narrative.e.value=(narrative.e.value.trim()+"\n\nCoordinación · "+r.period_start+" a "+r.period_end+"\n"+r.narrative).trim().slice(0,8000);status.textContent="Narrativa incorporada. Verifica que corresponda al período seleccionado."};const pdf=node("button","Guardar PDF del informe recibido","btn secondary");pdf.type="button";pdf.onclick=()=>{const content=metricDetail(r.metrics);content.append(node("h3","Narrativa de coordinación"),node("p",r.narrative));printReport("Informe de coordinación remitido",projectPhase(r.phase)+" · "+r.period_start+" a "+r.period_end,content)};item.append(summary,metricDetail(r.metrics),node("p",r.narrative),dl,pdf);if(mode==="mera")item.append(use);list.append(item)}}catch{if(alive())list.textContent="No se pudo consultar la bandeja."}finally{if(alive())refresh.disabled=false}}
  refresh.onclick=inbox;inbox();return box
 }
-let localOcrLoad=null;
-function loadLocalOcr(){
- if(window.Tesseract?.createWorker)return Promise.resolve(window.Tesseract);
- if(!localOcrLoad)localOcrLoad=new Promise((resolve,reject)=>{const el=document.createElement("script");el.src="/intelligence/vendor/ocr/tesseract.min.js";el.onload=()=>window.Tesseract?.createWorker?resolve(window.Tesseract):reject(Error("Motor no disponible"));el.onerror=()=>reject(Error("No se pudo cargar OCR"));document.head.append(el)}).catch(e=>{localOcrLoad=null;throw e});
- return localOcrLoad;
-}
-async function ocrLocalPhotos(files,progress,alive){
- const T=await loadLocalOcr();if(!alive())return [];
- const dir=location.origin+"/intelligence/vendor/ocr";
- const worker=await T.createWorker("spa",1,{workerPath:dir+"/worker.min.js",corePath:dir+"/core",langPath:dir+"/lang",workerBlobURL:false,cacheMethod:"none",logger:m=>{if(alive())progress(m.status==="recognizing text"?"Reconociendo texto · "+Math.round((m.progress||0)*100)+"%":"Preparando lector OCR…")}});
- try{
-  await worker.setParameters({tessedit_pageseg_mode:"6",preserve_interword_spaces:"1"});
-  const results=[];
-  for(const [i,file] of files.entries()){
-   if(!alive())return [];
-   if(!file.type.startsWith("image/")||file.size>15*1024*1024)throw Error("Selecciona una imagen de hasta 15 MB.");
-   progress("Procesando foto "+(i+1)+" de "+files.length+"…");
-   const url=URL.createObjectURL(file);
-   try{
-    const img=new Image();img.src=url;await img.decode();
-    if(!img.naturalWidth||!img.naturalHeight||img.naturalWidth*img.naturalHeight>50000000)throw Error("Imagen demasiado grande.");
-    const scale=Math.min(1,2500/Math.max(img.naturalWidth,img.naturalHeight)),canvas=document.createElement("canvas");
-    canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
-    const ctx=canvas.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0,canvas.width,canvas.height);
-    const res=await worker.recognize(canvas,{}, {text:true,tsv:true});results.push({text:res.data.text,tsv:res.data.tsv,confidence:res.data.confidence});
-    canvas.width=canvas.height=1;
-   }finally{URL.revokeObjectURL(url)}
-  }
-  return results;
- }finally{await worker.terminate()}
-}
-function normalizeOcrList(text){
- return text.split(/\r?\n/).map(line=>{
-  const trimmed=line.trim();
-  if(!trimmed)return "";
-  // Normalize only complete rows. Keep every ambiguous line intact for review.
-  if(/^(?:n[.°º]?\s+)?c[oó]digo[\s;|,]+edad[\s;|,]+sexo$/i.test(trimmed))return "Código;Edad;Sexo";
-  const m=trimmed.match(/^(?:\d{1,3}[.)]?\s+)?(HH\s*[-–]\s*FFFF[0-9A-F]{8})[\s;,|]+(\d{1,3})[\s;,|]+(F|M|SI|S\/I|FEMENINO|MASCULINO)\s*$/i);
-  if(!m)return trimmed;
-  const code=m[1].replace(/\s/g,"").replace("–","-").toUpperCase(),sex=({FEMENINO:"F",MASCULINO:"M"})[m[3].toUpperCase()]||m[3].toUpperCase();
-  return code+";"+m[2]+";"+sex;
- }).filter(Boolean).join("\n");
-}
 function parseCodedRows(text){
  const rows=[],seen=new Set(),duplicates=[];
  for(const [i,line] of text.split(/\r?\n/).entries()){
@@ -298,235 +219,14 @@ function parseCodedRows(text){
  if(duplicates.length)throw Error("Códigos duplicados: "+[...new Set(duplicates)].join(", ")+". Revisa y elimina filas repetidas antes de aplicar.");
  return rows
 }
-function parseNominalPhoto(photo){
- const fold=v=>String(v).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z]/g,"");
- const clean=v=>String(v??"").replace(/^[\s|:;,._]+|[\s|:;,._]+$/g,"").trim().slice(0,120);
- const ageOf=v=>{const m=String(v??"").trim().match(/^(\d{1,3})(?:\s*a(?:ñ|n)os?)?$/i);return m&&Number(m[1])<=120?Number(m[1]):null};
- const make=(name,surname,age,raw,confidence)=>({name:clean(name),surname:clean(surname),age,sex:"unknown",raw:raw.slice(0,220),confidence});
- const words=String(photo.tsv??"").split(/\r?\n/).map(line=>line.split("\t")).filter(c=>c.length>=12&&c[0]==="5"&&c.slice(11).join("\t").trim()).map(c=>({x:Number(c[6]),y:Number(c[7])+Number(c[9])/2,w:Number(c[8]),h:Number(c[9]),conf:Number(c[10]),text:c.slice(11).join("\t").trim()})).filter(w=>Number.isFinite(w.x)&&Number.isFinite(w.y)&&w.h>0);
- const groups=[];
- for(const w of words.sort((a,b)=>a.y-b.y||a.x-b.x)){let line=groups.find(g=>Math.abs(g.y-w.y)<=Math.max(4,Math.min(g.h,w.h)*.55));if(!line){line={y:w.y,h:w.h,words:[]};groups.push(line)}line.words.push(w);line.y=line.words.reduce((a,b)=>a+b.y,0)/line.words.length}
- groups.sort((a,b)=>a.y-b.y);for(const line of groups)line.words.sort((a,b)=>a.x-b.x);
- let header=-1,cols=[];
- for(const [i,line] of groups.entries()){const names=line.words.filter(w=>/^(nombre|nombres|apellido|apellidos|edad|edades)$/.test(fold(w.text)));const n=names.find(w=>/^nombre/.test(fold(w.text))),a=names.find(w=>/^apellido/.test(fold(w.text))),e=names.find(w=>/^edad/.test(fold(w.text)));if(n&&a&&e&&n.x<a.x&&a.x<e.x){header=i;cols=[n.x,a.x,e.x];break}}
- if(header>=0){
-  const rows=[];
-  // Assign words to columns using the header's horizontal positions. Uncertain cells remain editable.
-  const b1=cols[1]-Math.max(3,(cols[1]-cols[0])*.13),b2=cols[2]-Math.max(3,(cols[2]-cols[1])*.17);
-  for(const g of groups.slice(header+1)){const buckets=[[],[],[]];for(const w of g.words){if(/^[|]+$/.test(w.text))continue;if(w.x<cols[0]-Math.max(15,(cols[1]-cols[0])*.3)&&/^\d+[.)]?$/.test(w.text))continue;buckets[w.x<b1?0:w.x<b2?1:2].push(w.text)}
-   const raw=g.words.map(w=>w.text).join(" "),v=buckets.map(b=>b.join(" "));if(!v.some(Boolean)||/^(total|firma|observaciones|fecha|responsable)\b/i.test(raw))continue;
-   const age=ageOf(v[2]);if(!v[0]&&!v[1]&&age===null)continue;
-   rows.push(make(v[0],v[1],age,raw,Math.round(g.words.reduce((a,b)=>a+Math.max(0,b.conf),0)/g.words.length)));
-  }if(rows.length)return rows;
- }
- // Fallback when the photo has no identifiable column headers.
- const rows=[];
- for(let line of String(photo.text??"").split(/\r?\n/)){line=line.trim();if(!line||/^(total|firma|observaciones|fecha|responsable|lista de|registro de|nombres?\b.*\bedad|apellidos?\b.*\bedad)/i.test(line))continue;
-  line=line.replace(/^\d{1,3}[.)]?\s+(?=\p{L})/u,"");const raw=line;
-  let cells=line.split(/\s*[;|\t]\s*|\s{2,}/).filter(Boolean);
-  if(cells.length===3){rows.push(make(cells[0],cells[1],ageOf(cells[2]),raw,photo.confidence??0));continue}
-  const m=line.match(/^(.+?)\s+(\d{1,3})(?:\s*a(?:ñ|n)os?)?\s*$/i);
-  if(m&&/\p{L}/u.test(m[1])){const parts=m[1].trim().split(/\s+/);const split=parts.length===2?1:parts.length===4?2:0;rows.push(make(split?parts.slice(0,split).join(" "):m[1],split?parts.slice(split).join(" "):"",ageOf(m[2]),raw,photo.confidence??0));continue}
-  if(/\p{L}/u.test(line))rows.push(make(line,"",null,raw,photo.confidence??0));
- }
- return rows;
-}
-// FUNDAINIL form: combined name, identity document, age. No network image upload.
-function hhGridPoint(c,u,v){const a=c[0],b=c[1],d=c[2],e=c[3];return {x:(1-v)*((1-u)*a.x+u*b.x)+v*((1-u)*d.x+u*e.x),y:(1-v)*((1-u)*a.y+u*b.y)+v*((1-u)*d.y+u*e.y)}}
-function hhGridValid(c,n,b1,b2){
- if(!Number.isInteger(n)||n<1||n>40||!(b1>.15&&b2>b1+.1&&b2<.97))return false;
- if(c.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y)||p.x<0||p.x>1||p.y<0||p.y>1))return false;
- return c[1].x-c[0].x>.15&&c[3].x-c[2].x>.15&&c[2].y-c[0].y>.06&&c[3].y-c[1].y>.06;
-}
-// Snap each horizontal boundary to the printed line near its expected position.
-// This keeps progressively displaced rows from cutting handwriting.
-function hhDetectRows(source,c,n){
- const sw=source.width,sh=source.height,px=source.hhPixels??(source.hhPixels=source.getContext("2d").getImageData(0,0,sw,sh).data);
- const gray=(u,v)=>{const p=hhGridPoint(c,u,v),x=Math.round(p.x*(sw-1)),y=Math.round(p.y*(sh-1));if(x<0||x>=sw||y<0||y>=sh)return 255;const j=(y*sw+x)*4;return .299*px[j]+.587*px[j+1]+.114*px[j+2]};
- const height=Math.max(1,sh*((c[2].y-c[0].y)+(c[3].y-c[1].y))/2),delta=Math.max(.0025,4/height),step=Math.max(.0007,1.5/height),range=Math.min(.04,.36/n);
- function score(v,slope){let sum=0,hits=0;for(let i=0;i<80;i++){const u=.04+.92*i/79,t=v+slope*(u-.5),a=gray(u,t),b=gray(u,t-delta),d=gray(u,t+delta),contrast=Math.max(0,Math.min(60,(b+d)/2-a));sum+=contrast;if(contrast>12)hits++}return {score:sum/80+12*hits/80,coverage:hits/80}}
- const rows=[];
- for(let i=0;i<=n;i++){
-  const expected=i/n;let best={v:expected,slope:0,score:0,coverage:0};
-  for(let v=expected-range;v<=expected+range+.00001;v+=step)for(const slope of [-.018,-.009,0,.009,.018]){
-   const q=score(v,slope);if(q.score>best.score)best={v,slope,...q};
-  }
-  const detected=best.score>=14&&best.coverage>=.22;
-  rows.push(detected?{v:best.v,slope:best.slope,detected:true,score:best.score}:{v:expected,slope:0,detected:false,score:best.score});
- }
- // Preserve row order at both edges. Ambiguous intersections need manual review.
- for(let i=1;i<rows.length;i++)if([0,1].some(u=>(rows[i].v+rows[i].slope*(u-.5))-(rows[i-1].v+rows[i-1].slope*(u-.5))<.35/n))return Array.from({length:n+1},(_,j)=>({v:j/n,slope:0,detected:false}));
- return rows;
-}
-function hhRowEdge(c,row,u){return hhGridPoint(c,u,row.v+row.slope*(u-.5))}
-function hhRowCorners(c,rows,i){return [hhRowEdge(c,rows[i],0),hhRowEdge(c,rows[i],1),hhRowEdge(c,rows[i+1],0),hhRowEdge(c,rows[i+1],1)]}
-function hhCellCrop(source,c,u0,u1,v0,v1,kind){
- const a=hhGridPoint(c,u0,v0),b=hhGridPoint(c,u1,v0),d=hhGridPoint(c,u0,v1),e=hhGridPoint(c,u1,v1);
- const sw=source.width,sh=source.height,w=Math.max(40,Math.round(Math.hypot((b.x-a.x)*sw,(b.y-a.y)*sh))),h=Math.max(25,Math.round(Math.hypot((d.x-a.x)*sw,(d.y-a.y)*sh)));
- const insetX=kind==="age"?.035:.016,insetY=.045;
- const scale=Math.min(3,Math.max(1,110/h)),out=document.createElement("canvas"),pad=14;
- out.width=Math.ceil(w*scale)+pad*2;out.height=Math.ceil(h*scale)+pad*2;
- const ctx=out.getContext("2d",{willReadFrequently:true});ctx.fillStyle="#fff";ctx.fillRect(0,0,out.width,out.height);
- // Rectify perspective by sampling within the selected quadrilateral.
- const cw=out.width-pad*2,ch=out.height-pad*2,px=source.hhPixels??(source.hhPixels=source.getContext("2d").getImageData(0,0,sw,sh).data),dest=ctx.createImageData(cw,ch);
- const gray=(x,y)=>{const i=(Math.min(sh-1,Math.max(0,y))*sw+Math.min(sw-1,Math.max(0,x)))*4;return .299*px[i]+.587*px[i+1]+.114*px[i+2]};
- for(let j=0;j<ch;j++){
-  const v=insetY+((j+.5)/ch)*(1-2*insetY),l=hhGridPoint(c,u0+(u1-u0)*insetX,v0+(v1-v0)*v),r=hhGridPoint(c,u1-(u1-u0)*insetX,v0+(v1-v0)*v);
-  for(let k=0;k<cw;k++){
-   const u=(k+.5)/cw,x=(l.x+(r.x-l.x)*u)*(sw-1),y=(l.y+(r.y-l.y)*u)*(sh-1),ix=Math.floor(x),iy=Math.floor(y),fx=x-ix,fy=y-iy;
-   const g=Math.round((1-fy)*((1-fx)*gray(ix,iy)+fx*gray(ix+1,iy))+fy*((1-fx)*gray(ix,iy+1)+fx*gray(ix+1,iy+1))),p=(j*cw+k)*4;
-   dest.data[p]=dest.data[p+1]=dest.data[p+2]=g;dest.data[p+3]=255;
-  }
- }
- ctx.putImageData(dest,pad,pad);
- const im=ctx.getImageData(0,0,out.width,out.height),data=im.data;let lo=255,hi=0;const hist=new Uint32Array(256);
- for(let i=0;i<data.length;i+=4){const g=Math.round(.299*data[i]+.587*data[i+1]+.114*data[i+2]);hist[g]++}
- let count=0,total=data.length/4;for(let k=0;k<256;k++){count+=hist[k];if(count>=total*.025){lo=k;break}}
- count=0;for(let k=255;k>=0;k--){count+=hist[k];if(count>=total*.18){hi=k;break}}
- if(hi-lo<25){lo=0;hi=255}
- for(let i=0;i<data.length;i+=4){const g=Math.round(.299*data[i]+.587*data[i+1]+.114*data[i+2]),v=Math.max(0,Math.min(255,Math.round((g-lo)*255/(hi-lo))));data[i]=data[i+1]=data[i+2]=v}
- ctx.putImageData(im,0,0);return out;
-}
-async function hhReadFormCells(source,c,n,b1,b2,progress,alive,edges=null){
- const T=await loadLocalOcr(),dir=location.origin+"/intelligence/vendor/ocr";
- if(!alive())return [];
- const worker=await T.createWorker("spa",1,{workerPath:dir+"/worker.min.js",corePath:dir+"/core",langPath:dir+"/lang",workerBlobURL:false,cacheMethod:"none"});
- const rows=Array.from({length:n},(_,i)=>({name:"",surname:"",document:"",age:null,sex:"unknown",raw:"",confidence:null,sourceRow:i+1,cellPreviews:[]}));
- try{
-  for(const [kind,u0,u1,whitelist] of [["name",0,b1,""],["document",b1,b2,"0123456789.-"],["age",b2,1,"0123456789"]]){
-   await worker.setParameters({tessedit_pageseg_mode:"7",tessedit_char_whitelist:whitelist,preserve_interword_spaces:"1"});
-   for(let i=0;i<n;i++){
-    if(!alive())return [];
-    progress("Leyendo "+(kind==="name"?"nombre y apellido":kind==="document"?"cédula":"edad")+" · fila "+(i+1)+" de "+n);
-    const crop=edges?hhCellCrop(source,hhRowCorners(c,edges,i),u0,u1,0,1,kind):hhCellCrop(source,c,u0,u1,i/n,(i+1)/n,kind);
-    try{
-     // Keep only temporary local crop previews; no upload, logs, or persisted nominal identifiers.
-     rows[i].cellPreviews.push({kind,url:crop.toDataURL("image/jpeg",.82)});
-     const res=await worker.recognize(crop,{}, {text:true});
-     const raw=String(res.data.text??"").trim().replace(/\s+/g," "),conf=Number(res.data.confidence??0);
-     if(kind==="name"){rows[i].name=conf>=55&&raw.split(/\s+/).filter(x=>/\p{L}{2,}/u.test(x)).length>=2?raw.slice(0,120):"";rows[i].confidence=conf}
-     if(kind==="document"){const digits=raw.replace(/\D/g,"");rows[i].document=conf>=65&&/^[\d.\-\s]{5,20}$/.test(raw)&&digits.length>=5&&digits.length<=12?digits:""}
-     if(kind==="age"){rows[i].age=/^\d{1,3}$/.test(raw)&&Number(raw)<=120&&conf>=65?Number(raw):null;rows[i].ageConfidence=conf}
-    }finally{crop.width=crop.height=1}
-   }
-  }
-  return rows;
- }finally{await worker.terminate()}
-}
-function hhFormPhotoPicker(onRows,outerAlive,status){
- const box=node("section",null,"card hh-grid-picker"),input=node("input"),cam=node("input"),choose=node("button","Adjuntar planilla","btn secondary"),take=node("button","Fotografiar planilla FUNDAINIL","btn"),count=fieldControl("Número de filas con participantes","number"),first=fieldControl("Límite nombre / cédula (%)","number"),second=fieldControl("Límite cédula / edad (%)","number"),view=node("canvas"),panel=node("div"),pointInfo=node("p",null,"section-caption"),align=node("button","Ajustar las 4 esquinas","btn secondary"),run=node("button","Leer celdas y generar lista","btn wide"),discard=node("button","Quitar fotografía","btn secondary");
- let source=null,corners=[],stage=-1,revision=0,busy=false,active=true,photoSerial=0,photoKey=0,edges=null,adjustIndex=-1;
- for(const e of [cam,input]){e.type="file";e.accept="image/*";e.hidden=true}cam.setAttribute("capture","environment");for(const b of [choose,take,align,run,discard])b.type="button";take.onclick=()=>cam.click();choose.onclick=()=>input.click();
- count.e.min="1";count.e.max="40";count.e.step="1";count.e.value="10";for(const e of [first.e,second.e]){e.min="1";e.max="99";e.step="1";e.inputMode="numeric"}first.e.value="53";second.e.value="87";
- view.setAttribute("aria-label","Guía de filas y columnas de la planilla");view.className="hh-grid-canvas";panel.hidden=true;
- const buttons=node("div",null,"actions");buttons.append(take,choose);
- const controls=node("div",null,"grid");controls.append(count.l,first.l,second.l);
- const cmds=node("div",null,"actions"),snap=node("button","Detectar líneas reales","btn secondary"),rowSelect=fieldControl("Ajustar un límite horizontal","select",[]),adjust=node("button","Mover línea seleccionada","btn secondary");snap.type=adjust.type="button";cmds.append(align,snap,discard);controls.append(rowSelect.l,adjust);panel.append(node("p","Ajusta el marco a las filas ocupadas, desde el borde izquierdo de Nombre/Apellido hasta el borde derecho de Edad. Excluye encabezados y observaciones. Comprueba las líneas azules.", "section-caption"),view,pointInfo,controls,cmds,run);
- box.append(node("h3","Lectura por celdas · formato FUNDAINIL"),node("p","Detección de líneas impresas cerca de la guía inicial. Azul: límite detectado o ajustado; naranja: límite estimado. Revisa la posición antes de leer. El OCR manuscrito es una sugerencia, no una transcripción validada. Para validar usa una planilla con datos inventados.","section-caption"),buttons,input,cam,panel);
- const num=()=>Number(count.e.value),b1=()=>Number(first.e.value)/100,b2=()=>Number(second.e.value)/100;
- function valid(){return !!source&&corners.length===4&&hhGridValid(corners,num(),b1(),b2())}
- function edgeList(){return edges?.length===num()+1?edges:Array.from({length:num()+1},(_,i)=>({v:i/num(),slope:0,detected:false}))}
- function syncRows(){rowSelect.e.replaceChildren();for(let i=0;i<=num()&&i<=40;i++){const o=node("option",i===0?"Inicio de primera fila":"Final de fila "+i);o.value=String(i);rowSelect.e.append(o)}}
- function detect(){if(!valid()||busy)return;adjustIndex=-1;edges=hhDetectRows(source,corners,num());syncRows();redraw();status.textContent=edges.filter(r=>r.detected).length+" de "+(num()+1)+" límites detectados. Verifica la cuadrícula y ajusta cualquier línea dudosa antes de leer."}
- snap.onclick=detect;adjust.onclick=()=>{if(!valid()||busy)return;adjustIndex=Number(rowSelect.e.value);stage=-1;redraw()};
- function redraw(){
-  if(!source)return;const ctx=view.getContext("2d"),w=view.width,h=view.height;ctx.clearRect(0,0,w,h);ctx.drawImage(source,0,0,w,h);
-  if(corners.length===4&&valid()){
-   ctx.strokeStyle="#006be6";ctx.lineWidth=Math.max(2,w/350);
-   function line(a,b){ctx.beginPath();ctx.moveTo(a.x*w,a.y*h);ctx.lineTo(b.x*w,b.y*h);ctx.stroke()}
-   const r=edgeList();for(const u of [0,b1(),b2(),1])line(hhRowEdge(corners,r[0],u),hhRowEdge(corners,r[r.length-1],u));
-   for(let i=0;i<r.length;i++){ctx.strokeStyle=i===adjustIndex?"#e46b12":r[i].detected||r[i].manual?"#006be6":"#a86d15";line(hhRowEdge(corners,r[i],0),hhRowEdge(corners,r[i],1))}
-  }
-  for(const p of corners){ctx.beginPath();ctx.arc(p.x*w,p.y*h,Math.max(5,w/90),0,Math.PI*2);ctx.fillStyle="#00b875";ctx.fill()}
-  pointInfo.textContent=adjustIndex>=0?"Toca la línea impresa correspondiente al límite seleccionado.":stage>=0?["Toca esquina superior izquierda de la primera fila (Nombre).","Toca esquina superior derecha de la primera fila (Edad).","Toca esquina inferior izquierda de la última fila.","Toca esquina inferior derecha de la última fila."][stage]:(valid()?"Comprueba la cuadrícula y pulsa Leer celdas.":"Revisa las cuatro esquinas, filas y límites de columnas.");
-  run.disabled=busy||stage>=0||adjustIndex>=0||!valid();
- }
- align.onclick=()=>{if(busy||!source)return;corners=[];edges=null;adjustIndex=-1;stage=0;redraw()};
- view.addEventListener("pointerup",e=>{if(busy||!source)return;const rect=view.getBoundingClientRect(),p={x:Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width)),y:Math.max(0,Math.min(1,(e.clientY-rect.top)/rect.height))};if(adjustIndex>=0&&valid()){const r=edgeList().map(x=>({...x})),i=adjustIndex,top=hhGridPoint(corners,.5,0),bottom=hhGridPoint(corners,.5,1),u=Math.max(0,Math.min(1,(p.x-corners[0].x)/(corners[1].x-corners[0].x))),t=hhGridPoint(corners,u,0),b=hhGridPoint(corners,u,1),v=(p.y-t.y)/(b.y-t.y)-r[i].slope*(u-.5);if(Number.isFinite(v)&&(i===0||v-r[i-1].v>.35/num())&&(i===num()||r[i+1].v-v>.35/num())&&v>-.15&&v<1.15){r[i]={...r[i],v,manual:true};edges=r;adjustIndex=-1}else{status.textContent="El límite debe quedar entre las dos filas contiguas.";return}redraw();return}if(stage<0)return;corners.push(p);stage++;if(stage===4){stage=-1;detect()}redraw()});
- count.e.addEventListener("change",()=>{edges=null;syncRows();detect()});for(const e of [first.e,second.e])e.addEventListener("input",redraw);
- function reset(){revision++;if(source){delete source.hhPixels;source.width=source.height=1;source=null}corners=[];edges=null;adjustIndex=-1;stage=-1;panel.hidden=true;cam.value=input.value="";view.width=view.height=1}
- discard.onclick=()=>{reset();status.textContent="Fotografía retirada."};
- async function load(file){
-  cam.value=input.value="";if(!file||busy||!active)return;
-  if(!file.type.startsWith("image/")||file.size>15*1024*1024){status.textContent="Selecciona una imagen de hasta 15 MB.";return}
-  reset();photoKey=++photoSerial;const id=++revision,url=URL.createObjectURL(file);
-  try{const img=new Image();img.src=url;await img.decode();if(!outerAlive()||id!==revision||!active)return;
-   if(!img.naturalWidth||!img.naturalHeight||img.naturalWidth*img.naturalHeight>50000000)throw Error("Imagen demasiado grande.");
-   const scale=Math.min(1,3000/Math.max(img.naturalWidth,img.naturalHeight));source=document.createElement("canvas");source.width=Math.round(img.naturalWidth*scale);source.height=Math.round(img.naturalHeight*scale);const ctx=source.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,source.width,source.height);ctx.drawImage(img,0,0,source.width,source.height);
-   view.width=Math.min(900,source.width);view.height=Math.round(view.width*source.height/source.width);
-   corners=[{x:.094,y:.224},{x:.839,y:.227},{x:.085,y:.762},{x:.829,y:.765}];count.e.value="10";first.e.value="53";second.e.value="87";panel.hidden=false;syncRows();detect();redraw();
-  }catch(err){if(outerAlive()&&id===revision)status.textContent=err.message||"No se pudo abrir la imagen."}finally{URL.revokeObjectURL(url)}
- }
- cam.onchange=()=>load(cam.files?.[0]);input.onchange=()=>load(input.files?.[0]);
- run.onclick=async()=>{if(!valid()||busy||stage>=0||adjustIndex>=0)return;busy=true;const id=++revision,ref=source;for(const e of [take,choose,align,discard,count.e,first.e,second.e,run,snap,adjust,rowSelect.e])e.disabled=true;
-  try{const rows=await hhReadFormCells(ref,corners.map(x=>({...x})),num(),b1(),b2(),t=>{if(outerAlive()&&id===revision)status.textContent=t},()=>outerAlive()&&active&&id===revision,edgeList().map(x=>({...x})));
-   if(outerAlive()&&active&&id===revision){onRows(rows,photoKey);status.textContent="Se prepararon "+rows.length+" filas de la planilla. Revisa cada lectura contra su recorte original."}
-  }catch(err){if(outerAlive()&&id===revision)status.textContent="No se pudo completar la lectura por celdas. "+(err.message||"Intenta de nuevo.")}finally{busy=false;for(const e of [take,choose,align,discard,count.e,first.e,second.e,snap,adjust,rowSelect.e])e.disabled=false;redraw()}
- };
- return {box,clear:reset,isBusy:()=>busy,setActive(v){active=v;if(!v)reset()}};
-}
-const HH_IMPORT_PROMPT='Analiza esta planilla de ENSAYO con datos inventados. Devuelve exclusivamente JSON válido, sin Markdown, con estructura {"version":1,"participantes":[{"nombre_apellido":"Nombre de ensayo","cedula":null,"edad":11,"sexo":null,"revisar":false}]}. Una fila por participante visible, en el orden original. Transcribe nombre y apellido juntos exactamente como aparecen. Usa null para datos ausentes o ilegibles; no inventes ni completes información. Cédula: solo identificador de ensayo, como texto de dígitos. Edad: número entero de 0 a 120 o null. Sexo: "F", "M" o null, exclusivamente si consta de forma explícita. Marca revisar:true si hay cualquier duda. No incluyas filas vacías, encabezados, firmas ni observaciones. No deduzcas sexo por el nombre. No incluyas datos reales, fotos identificables ni documentos de identidad auténticos.';
-const HH_IMPORT_SAMPLE="{\"version\":1,\"participantes\":[{\"nombre_apellido\":\"Participante Ensayo 01\",\"cedula\":\"00000001\",\"edad\":67,\"sexo\":null,\"revisar\":false},{\"nombre_apellido\":\"Participante Ensayo 02\",\"cedula\":\"00000002\",\"edad\":62,\"sexo\":null,\"revisar\":false},{\"nombre_apellido\":\"Participante Ensayo 03\",\"cedula\":\"00000003\",\"edad\":52,\"sexo\":null,\"revisar\":false},{\"nombre_apellido\":\"Participante Ensayo 04\",\"cedula\":\"00000004\",\"edad\":49,\"sexo\":null,\"revisar\":false},{\"nombre_apellido\":\"Participante Ensayo 05\",\"cedula\":\"00000005\",\"edad\":71,\"sexo\":null,\"revisar\":false},{\"nombre_apellido\":\"Participante Ensayo 06\",\"cedula\":\"00000006\",\"edad\":68,\"sexo\":null,\"revisar\":false},{\"nombre_apellido\":\"Participante Ensayo 07\",\"cedula\":\"00000007\",\"edad\":48,\"sexo\":null,\"revisar\":false},{\"nombre_apellido\":\"Participante Ensayo 08\",\"cedula\":\"00000008\",\"edad\":63,\"sexo\":null,\"revisar\":false},{\"nombre_apellido\":\"Participante Ensayo 09\",\"cedula\":\"00000009\",\"edad\":82,\"sexo\":null,\"revisar\":false},{\"nombre_apellido\":\"Participante Ensayo 10\",\"cedula\":\"00000010\",\"edad\":75,\"sexo\":null,\"revisar\":false}]}";
-function hhParseAIImport(text){
- if(typeof text!=="string"||text.length>70000)throw Error("Archivo o texto demasiado grande (máximo 70.000 caracteres).");
- let clean=text.trim().replace(/^\uFEFF/,"");const fence=clean.match(/^```(?:json)?\s*\n([\s\S]*?)\n```$/i);if(fence)clean=fence[1].trim();
- let data;try{data=JSON.parse(clean)}catch{throw Error("El resultado debe ser JSON válido. Copia únicamente la respuesta estructurada.")}
- if(!data||typeof data!=="object"||Array.isArray(data)||data.version!==1||Object.keys(data).some(k=>!["version","participantes"].includes(k))||!Array.isArray(data.participantes)||data.participantes.length<1||data.participantes.length>100)throw Error("Formato incorrecto: versión 1 y entre 1 y 100 participantes.");
- const str=(v,max)=>v===null||v===undefined?"":typeof v==="string"&&v.length<=max&&!/[\u0000-\u001f\u007f]/.test(v)?v.trim():null;
- return data.participantes.map((r,i)=>{
-  const bad=()=>{throw Error("Fila "+(i+1)+": revisa el formato de nombre, cédula, edad, sexo o revisar.")};
-  if(!r||typeof r!=="object"||Array.isArray(r)||Object.keys(r).some(k=>!["nombre_apellido","cedula","edad","sexo","revisar"].includes(k)))bad();
-  const name=str(r.nombre_apellido,120),doc=str(r.cedula,18),age=r.edad??null,sex=r.sexo??null;
-  if(name===null||doc===null||(doc&&!/^[0-9]{1,12}$/.test(doc))||(age!==null&&(!Number.isInteger(age)||age<0||age>120))||![null,"F","M"].includes(sex)||(r.revisar!==undefined&&typeof r.revisar!=="boolean"))bad();
-  return {name,surname:"",document:doc,age,sex:sex==="F"?"female":sex==="M"?"male":"unknown",sourceRow:i+1,aiReview:r.revisar===true||!name||age===null,raw:"",confidence:null};
- });
-}
-async function hhGeminiRequest(payload){
- if(!accessToken)throw Error("session");
- const r=await fetch(BASE+"/functions/v1/humanhub-qwen-pilot",{method:"POST",headers:{apikey:KEY,Authorization:"Bearer "+accessToken,"Content-Type":"application/json"},body:JSON.stringify(payload),cache:"no-store",credentials:"omit",referrerPolicy:"no-referrer",redirect:"error"});
- const b=await r.json().catch(()=>({error:"unavailable"}));if(!r.ok){const e=Error(b.error||"unavailable");e.remaining=b.remaining;throw e}return b
-}
-
-// Local-only conservative parser: recognize plausible attendance rows; never infer sex.
-function parsePrivateAttendancePhoto(photo){
- const out=[], seen=[];
- const fold=v=>String(v).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
- const skip=/\b(?:autorizo|autorizacion|fundainil|observaciones|responsable|firma|actividad|fecha|total|registro|asistencia|proyecto|participantes|cedula|apellidos|nombres|telefono|direccion|consentimiento)\b/;
- for(let line of String(photo.text??"").split(/\r?\n/)){
-  line=line.trim();if(!line||skip.test(fold(line)))continue;
-  line=line.replace(/^\d{1,3}[.)]?\s+(?=\p{L})/u,"").replace(/[|;]/g," ").replace(/\s+/g," ").trim();
-  // Age must be a standalone integer, optionally followed by an explicit sex marker.
-  const match=line.match(/^(.+?)\s+(\d{1,3})(?:\s+a(?:ñ|n)os?)?(?:\s+(F|M|FEMENINO|MASCULINO))?$/i);
-  if(!match)continue;
-  const age=Number(match[2]);if(age>120)continue;
-  // Remove identity-number tokens before retaining a possible name.
-  const name=match[1].replace(/(?:\b[VvEe][.-]?\s*)?\b\d[\d., -]{3,}\d\b/g," ").replace(/\s+/g," ").trim();
-  if(name.length<3||name.length>120||!/\p{L}/u.test(name)||/\d/.test(name))continue;
-  if((name.match(/\p{L}/gu)||[]).length<3)continue;
-  const marker=(match[3]||"").toUpperCase();
-  // Do not deduplicate automatically: duplicate rows must be reviewed.
-  out.push({name,surname:"",age,sex:marker==="F"||marker==="FEMENINO"?"female":marker==="M"||marker==="MASCULINO"?"male":"unknown",sourceRow:out.length+1,aiReview:true});
- }
- return out;
-}
 function nominalListCapture(reach,alive){
- const box=node("section",null,"card"),status=node("p",null,"status"),summary=node("p","0 participantes","reach-total"),table=node("div",null,"chart-scroll"),camera=node("input"),gallery=node("input"),preview=node("img",null,"evidence-preview"),confirmation=node("label",null,"check"),confirmed=node("input"),add=node("button","Añadir participante","btn secondary"),clear=node("button","Limpiar lista","btn secondary"),generate=node("button","Generar lista","btn wide");
- let rows=[],active=true,testMode=false,busy=false,revision=0,photoUrl="",selectedFile=null;
- status.setAttribute("role","status");summary.setAttribute("aria-live","polite");preview.hidden=true;preview.alt="Vista previa de la lista";
- for(const e of [camera,gallery]){e.type="file";e.accept="image/*";e.hidden=true}camera.setAttribute("capture","environment");
- confirmed.type="checkbox";confirmation.append(confirmed,document.createTextNode(" He revisado cada fila y los desagregados."));
- for(const e of [add,clear,generate])e.type="button";
- const actions=node("div",null,"actions");
- function pick(label,inp){const b=node("button",label,"btn");b.type="button";b.onclick=()=>inp.click();return b}
- const cam=pick("Tomar fotografía",camera),gal=pick("Adjuntar fotografía",gallery);
- actions.append(cam,gal);
- box.append(node("h3","Registro de participantes"),node("p","La fotografía se lee en este dispositivo mediante OCR. Revisa especialmente los manuscritos. La prueba no guarda nombres ni fotografías ni envía datos a servicios de IA externos.","section-caption"),actions,camera,gallery,preview);
- box.append(generate);
- const editActions=node("div",null,"actions");editActions.append(add,clear);
- box.append(status,node("h3","Lista editable de participantes"),table,editActions,summary,confirmation);
- function sync(){cam.disabled=gal.disabled=busy;add.disabled=busy||rows.length>=100;clear.disabled=busy;generate.disabled=!selectedFile||busy}
- function dropPhoto(){if(photoUrl)URL.revokeObjectURL(photoUrl);photoUrl="";preview.removeAttribute("src");preview.hidden=true;selectedFile=null;camera.value=gallery.value=""}
- function recalc(){reach.fill(rows,rows.length>0||testMode);const ages=rows.filter(r=>Number.isInteger(r.age)&&r.age>=0&&r.age<=120).length;summary.textContent=(testMode?"ENSAYO · ":"")+rows.length+" participantes · "+(rows.length-ages)+" edades sin informar";confirmed.checked=false;sync()}
+ const box=node("section",null,"card"),status=node("p",null,"status"),summary=node("p","0 participantes","reach-total"),table=node("div",null,"chart-scroll"),confirmation=node("label",null,"check"),confirmed=node("input"),add=node("button","Añadir participante","btn secondary"),clear=node("button","Limpiar lista","btn secondary");
+ let rows=[];
+ summary.setAttribute("aria-live","polite");status.setAttribute("role","status");
+ confirmed.type="checkbox";confirmation.append(confirmed,document.createTextNode(" He revisado las filas y los desagregados."));
+ add.type=clear.type="button";const actions=node("div",null,"actions");actions.append(add,clear);
+ box.append(node("h3","Registro manual de participantes"),node("p","Puedes registrar las filas manualmente o, si prefieres, introducir directamente los totales en Participantes y entregas. Los nombres se mantienen solo en esta pantalla; se guardan los desagregados, no el padrón nominal.","section-caption"),actions,table,summary,confirmation,status);
+ function recalc(){reach.fill(rows,rows.length>0);const ages=rows.filter(r=>Number.isInteger(r.age)&&r.age>=0&&r.age<=120).length;summary.textContent=rows.length+" participantes · "+(rows.length-ages)+" edades sin informar";confirmed.checked=false;add.disabled=rows.length>=100}
  function render(){
   table.replaceChildren();
   if(!rows.length){table.append(node("p","Todavía no hay participantes.","section-caption"));return}
@@ -536,89 +236,52 @@ function nominalListCapture(reach,alive){
    name.type="text";name.maxLength=120;name.value=[r.name,r.surname].filter(Boolean).join(" ");name.setAttribute("aria-label","Nombres y apellidos, fila "+(i+1));name.size=22;
    age.type="number";age.min="0";age.max="120";age.step="1";age.inputMode="numeric";age.value=r.age??"";age.setAttribute("aria-label","Edad, fila "+(i+1));
    for(const [value,label] of [["unknown","S/I"],["female","F"],["male","M"]]){const o=node("option",label);o.value=value;sex.append(o)}sex.value=r.sex;sex.setAttribute("aria-label","Sexo, fila "+(i+1));
-   const updateFlag=()=>{flag.textContent=!r.name.trim()||!Number.isInteger(r.age)||r.age<0||r.age>120||r.sex==="unknown"||r.aiReview?"Revisar":"—"};
+   const updateFlag=()=>{flag.textContent=!r.name.trim()||!Number.isInteger(r.age)||r.age<0||r.age>120||r.sex==="unknown"?"Revisar":"—"};
    function edit(){r.name=name.value;r.surname="";r.age=age.value===""?null:Number(age.value);r.sex=sex.value;updateFlag();recalc()}
    name.oninput=age.oninput=edit;sex.onchange=edit;remove.type="button";remove.setAttribute("aria-label","Quitar fila "+(i+1));remove.onclick=()=>{rows.splice(i,1);render();recalc()};
    for(const e of [node("span",String(i+1)),name,age,sex]){const td=node("td");td.append(e);tr.append(td)}updateFlag();const last=node("td");last.append(remove);tr.append(flag,last);body.append(tr);
   }
   t.append(head,body);table.append(t)
  }
- function reset(){revision++;dropPhoto();rows=[];testMode=false;busy=false;status.textContent="";render();recalc()}
- function selectPhoto(file){
-  if(!file||busy||!active)return;
-  if(!file.type.startsWith("image/")||file.size>15*1024*1024){status.textContent="Selecciona una imagen de hasta 15 MB.";return}
-  if(rows.length&&!confirm("La nueva fotografía reemplazará la lista actual. ¿Continuar?")){camera.value=gallery.value="";return}reset();selectedFile=file;testMode=true;photoUrl=URL.createObjectURL(file);preview.src=photoUrl;preview.hidden=false;
-  status.textContent="Fotografía lista. Pulsa Generar lista para leerla localmente.";recalc();
- }
- camera.onchange=()=>selectPhoto(camera.files?.[0]);gallery.onchange=()=>selectPhoto(gallery.files?.[0]);
- add.onclick=()=>{if(busy||rows.length>=100)return;rows.push({name:"",surname:"",document:"",age:null,sex:"unknown",sourceRow:rows.length+1});render();recalc()};
- clear.onclick=reset;
- generate.onclick=async()=>{
-  if(!selectedFile||busy||!active)return;
-  if(rows.length&&!confirm("La lectura reemplazará las filas actuales. ¿Continuar?"))return;
-  const file=selectedFile,id=++revision;busy=true;testMode=true;confirmed.checked=false;sync();status.textContent="Leyendo fotografía en el dispositivo…";
-  try{
-   const result=await ocrLocalPhotos([file],t=>{if(alive()&&active&&id===revision)status.textContent=t},()=>alive()&&active&&id===revision);
-   if(!alive()||!active||id!==revision)return;
-   const next=result.flatMap(parsePrivateAttendancePhoto);
-   if(!next.length){status.textContent="No se pudieron distinguir filas. Puedes introducirlas manualmente o intentar una foto más nítida.";return}
-   if(next.length>100){status.textContent="Se detectaron más de 100 filas. Fotografía una sección más pequeña.";return}
-   rows=next;render();recalc();status.textContent="Se prepararon "+rows.length+" filas para revisión. Corrige nombres, edades y sexo según el original. Los desagregados se actualizan automáticamente. Prueba local: no se enviará un reporte.";
-  }catch{if(alive()&&active&&id===revision)status.textContent="No se pudo leer la fotografía. Intenta otra imagen o añade filas manualmente."}
-  finally{if(id===revision){busy=false;sync()}}
- };
- function assertNotDemo(){if(testMode||busy)throw Error("Limpia la prueba de lectura antes de enviar o descargar un reporte.")}
- render();sync();
- return {box,clear:reset,setActive(v){active=v;box.hidden=!v;if(!v)reset()},assertNotDemo,getRows(){assertNotDemo();if(!rows.length)return null;if(rows.some(r=>!r.name.trim()||!Number.isInteger(r.age)||r.age<0||r.age>120)||!confirmed.checked)throw Error("Revisa los nombres y edades y confirma la lista.");const keys=rows.map(r=>r.name.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/\s+/g," ").trim()+"|"+r.age);if(new Set(keys).size!==keys.length)throw Error("Hay posibles duplicados de nombre y edad. Revísalos.");reach.fill(rows,true);return null},scopeChanged(){}};
+
+ function reset(){const had=rows.length>0;rows=[];status.textContent="";confirmed.checked=false;render();summary.textContent="0 participantes";add.disabled=false;if(had)reach.fill([],false)}
+ add.onclick=()=>{if(rows.length>=100)return;if(!rows.length&&!confirm("La lista individual sustituirá los valores del cuadro de edad y sexo. ¿Continuar?"))return;rows.push({name:"",surname:"",age:null,sex:"unknown"});render();recalc()};
+ clear.onclick=()=>{if(rows.length&&confirm("¿Limpiar las filas y sus desagregados?"))reset()};
+ function validate(){if(!rows.length)return null;if(rows.some(r=>!r.name.trim()||(r.age!==null&&(!Number.isInteger(r.age)||r.age<0||r.age>120)))||!confirmed.checked)throw Error("Revisa y confirma la lista de participantes.");const keys=rows.map(r=>r.name.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/\s+/g," ").trim()+"|"+r.age);if(new Set(keys).size!==keys.length)throw Error("Hay posibles duplicados de nombre y edad. Revísalos.");reach.fill(rows,true);return null}
+ render();
+ return {box,clear:reset,setActive(v){box.hidden=!v},getRows:validate,scopeChanged(){}};
 }
 function codedListCapture(project,reach,getScope,alive,canSave){
- const box=node("section",null,"card"),input=node("input"),status=node("p",null,"status"),area=fieldControl("Texto transcrito o revisión manual","textarea"),result=node("div");
- input.type="file";input.accept="image/*";input.multiple=true;input.setAttribute("aria-label","Seleccionar fotografías de listas codificadas");const camera=node("input");camera.type="file";camera.accept="image/*";camera.setAttribute("capture","environment");camera.setAttribute("aria-label","Tomar fotografía de lista codificada");area.e.maxLength=12000;area.e.placeholder="HH-FFFF00000001;11;F\nHH-FFFF00000002;9;M";
+ const box=node("section",null,"card"),status=node("p",null,"status"),area=fieldControl("Códigos registrados manualmente","textarea"),result=node("div");
+ area.e.maxLength=12000;area.e.placeholder="HH-FFFF00000001;11;F\nHH-FFFF00000002;9;M";
  let approved=null,approvedText="",generation=0;
- const apply=node("button","Actualizar cuadro y recurrencia","btn wide"),clear=node("button","Descartar lista de ensayo","btn secondary");apply.type=clear.type="button";const confirmLabel=node("label",null,"check"),confirmed=node("input");confirmed.type="checkbox";confirmLabel.append(confirmed,document.createTextNode(" Confirmo que revisé la transcripción y los códigos de la lista."));confirmLabel.hidden=true;let reading=false;
- box.append(node("h3","3. Listas codificadas y recurrencia"),node("p","Prueba únicamente con códigos HH-FFFF seguidos de 8 caracteres hexadecimales; no introduzcas nombres, documentos ni fotos identificables. Formato por fila: código; edad; sexo (F, M o SI). El motor OCR procesa las imágenes en este dispositivo; si reconoce filas completas, llena automáticamente el cuadro de edad y sexo y consulta recurrencia. Verifica la transcripción antes de enviar. Las otras condiciones se registran manualmente.","section-caption"),node("p","Tomar fotografía"),camera,node("p","Seleccionar una o varias fotos"),input,status,area.l,apply,clear,result,confirmLabel);
+ const apply=node("button","Actualizar cuadro y recurrencia","btn wide"),clear=node("button","Descartar lista de ensayo","btn secondary");apply.type=clear.type="button";const confirmLabel=node("label",null,"check"),confirmed=node("input");confirmed.type="checkbox";confirmLabel.append(confirmed,document.createTextNode(" Confirmo que revisé la transcripción y los códigos de la lista."));confirmLabel.hidden=true;
+ box.append(node("h3","Listas codificadas y recurrencia"),node("p","Introduce manualmente un código por fila: HH-FFFF seguido de 8 caracteres hexadecimales; edad; sexo (F, M o SI). Esta función de recurrencia sigue en validación. No introduzcas nombres ni documentos.","section-caption"),status,area.l,apply,clear,result,confirmLabel);
  if(!canSave)box.append(node("p","Gerencia puede consultar el ejemplo, pero el envío de una lista codificada debe realizarlo Campo o Coordinación. La validación exige otra cuenta.","notice"));
  function invalidate(){generation++;approved=null;approvedText="";confirmed.checked=false;confirmLabel.hidden=true;result.replaceChildren();if(area.e.value.trim())status.textContent="Lista modificada. Vuelve a revisarla antes de enviar."}
  area.e.oninput=invalidate;
- function resetCapture(){generation++;approved=null;approvedText="";confirmed.checked=false;confirmLabel.hidden=true;area.e.value="";input.value=camera.value="";status.textContent="";result.replaceChildren()}
+ function resetCapture(){generation++;approved=null;approvedText="";confirmed.checked=false;confirmLabel.hidden=true;area.e.value="";status.textContent="";result.replaceChildren()}
  clear.onclick=()=>{resetCapture();reach.fill([])};
- async function read(files){
-  const batch=Array.from(files);input.value=camera.value="";
-  if(!batch.length||reading)return;
-  if(batch.length>10){status.textContent="Selecciona como máximo 10 fotos por carga.";return}
-  reading=true;camera.disabled=input.disabled=apply.disabled=clear.disabled=true;area.e.readOnly=true;invalidate();const request=generation;
-  status.textContent="Cargando el lector OCR local…";
-  try{
-   const results=await ocrLocalPhotos(batch,t=>{if(alive()&&request===generation)status.textContent=t},()=>alive()&&request===generation);
-   if(!alive()||request!==generation)return;
-   const recognized=results.map(r=>normalizeOcrList(r.text)).filter(Boolean).join("\n");
-   if(!recognized){status.textContent="No se reconoció texto. Toma una foto más nítida, recta y con buena iluminación.";return}
-   const combined=[area.e.value.trim(),recognized].filter(Boolean).join("\n");if(combined.length>12000)throw Error("La lista excede el tamaño permitido.");
-   area.e.value=combined;invalidate();
-   try{parseCodedRows(area.e.value);await applyRows(true)}catch(err){status.textContent="Texto extraído. Corrige las filas incompletas o los encabezados adicionales y pulsa Actualizar cuadro y recurrencia. "+err.message}
-  }catch(err){if(alive())status.textContent="No se pudo leer la fotografía. "+(err.message||"Verifica la conexión inicial y vuelve a intentar.")}finally{reading=false;camera.disabled=input.disabled=apply.disabled=clear.disabled=false;area.e.readOnly=false}
- }
- camera.onchange=()=>read(camera.files);input.onchange=()=>read(input.files);
- async function applyRows(automatic=false){try{
+ async function applyRows(){try{
   const rows=parseCodedRows(area.e.value),scope=getScope(),textAtRequest=area.e.value;const g=++generation;apply.disabled=true;approved=null;approvedText="";result.replaceChildren();
   const found=await rpc("hh_pilot_recurrence_preview",{p_project:project,...scope,p_codes:rows.map(r=>r.code)});if(!alive()||g!==generation||area.e.value!==textAtRequest)return;
   if(JSON.stringify(scope)!==JSON.stringify(getScope())){status.textContent="Cambió la actividad o sesión; consulta nuevamente.";return}
   const by=new Map(found.map(r=>[r.code,r]));if(rows.some(r=>!by.has(r.code)))throw Error("Respuesta incompleta");
-  reach.fill(rows);approved=rows;approvedText=textAtRequest;confirmed.checked=false;confirmLabel.hidden=false;
+  reach.fill(rows,true);approved=rows;approvedText=textAtRequest;confirmed.checked=false;confirmLabel.hidden=false;
   const recurring=rows.filter(r=>Number(by.get(r.code).prior_program)>0).length;
   result.append(metricCards([["Filas únicas",rows.length],["Sin asistencia previa en el área",rows.length-recurring],["Recurrentes en el área",recurring]]),dataTable(["Código de prueba","Estado en el área","Previas en el proyecto","Previas en esta fase"],rows.map(r=>{const x=by.get(r.code);return [r.code,Number(x.prior_program)>0?"Recurrente ("+x.prior_program+" previas)":"Sin asistencia previa",x.prior_project,x.prior_phase]})),node("p","Estado calculado con sesiones validadas anteriores a la fecha, turno y número de sesión seleccionados. El reporte actual solo ingresará al historial tras su validación.","section-caption"));
-  status.textContent=(automatic?"Lista reconocida y cuadro actualizado automáticamente. ":"Cuadro de edad y sexo actualizado. ")+"Verifica las filas y confirma la transcripción antes de enviar.";
+  status.textContent="Cuadro de edad y sexo actualizado. Verifica las filas y confirma antes de enviar.";
  }catch(e){status.textContent=e.message?.startsWith("Fila ")||e.message?.startsWith("Códigos ")||e.message?.startsWith("Máximo")||e.message?.startsWith("Introduce")||e.message?.startsWith("Selecciona")?e.message:"No se pudo consultar la lista. Revisa la actividad, fecha y permisos."}finally{if(alive())apply.disabled=false}}
- apply.onclick=()=>applyRows(false);
- return {box,clear:resetCapture,getRows(){if(reading)throw Error("Espera a que termine el reconocimiento de la foto.");if(!area.e.value.trim())return null;if(!canSave)throw Error("Usa una cuenta de Campo o Coordinación para enviar una lista codificada.");if(!approved||approvedText!==area.e.value||!confirmed.checked)throw Error("Revisa, aplica y confirma la transcripción antes de enviar el reporte.");return approved},scopeChanged(){if(reading)return;if(area.e.value.trim()){invalidate();applyRows(false)}}}
+ apply.onclick=()=>applyRows();
+ return {box,clear:resetCapture,getRows(){if(!area.e.value.trim())return null;if(!canSave)throw Error("Usa una cuenta de Campo o Coordinación para enviar una lista codificada.");if(!approved||approvedText!==area.e.value||!confirmed.checked)throw Error("Revisa, aplica y confirma la transcripción antes de enviar el reporte.");return approved},scopeChanged(){if(area.e.value.trim()){invalidate();applyRows()}}}
 }
 function localListCapture(project,reach,getScope,alive,canSave){
  const box=node("section",null,"card"),mode=fieldControl("Formato de la lista","select",[["nominal","Nombre, apellido y edad"],["coded","Códigos de participante (ensayo de recurrencia)"]]);
  const nominal=nominalListCapture(reach,alive),coded=codedListCapture(project,reach,getScope,alive,canSave);
  const current=()=>mode.e.value==="coded"?coded:nominal;
- coded.box.hidden=true;box.append(node("h2","2. Fotografía y lectura de listas"),mode.l,nominal.box,coded.box);
+ coded.box.hidden=true;box.append(node("h2","2. Registro manual de participantes"),mode.l,nominal.box,coded.box);
  let previous="nominal";mode.e.onchange=()=>{const selected=mode.e.value;if(!confirm("Cambiar el formato descarta la lista actual. ¿Continuar?")){mode.e.value=previous;return}nominal.clear();coded.clear();nominal.setActive(selected==="nominal");coded.box.hidden=selected!=="coded";reach.fill([]);previous=selected};
- return {box,clear(){nominal.clear();coded.clear()},assertNotDemo(){nominal.assertNotDemo()},getRows(){nominal.assertNotDemo();return current().getRows()},scopeChanged(){current().scopeChanged()}};
+ return {box,clear(){nominal.clear();coded.clear()},getRows(){return current().getRows()},scopeChanged(){current().scopeChanged()}};
 }
 async function openPilot(project,mode){
  const epoch=authEpoch,pe=++panelEpoch,panel=$("pilot-panel");if(!accessToken)return;
@@ -673,14 +336,14 @@ async function openPilot(project,mode){
    const consent=node("label",null,"check"),check=node("input");check.type="checkbox";check.required=true;consent.append(check,document.createTextNode(" Confirmo que este registro corresponde a un ejercicio de validación y no contiene datos personales de participantes."));
    grid.append(phase.l,phaseInfo,activity.l,other.l,day.l,shift.l,slot.l,strategy.l,outcome.l,challenges.l);
    const button=node("button","Enviar reporte a revisión","btn wide");button.type="submit";
-   const photoBlock=node("section",null,"card");photoBlock.append(node("h3","Evidencias fotográficas (opcional)"));const picker=evidencePicker(photoBlock);const reachForm=reachFields(),capture=localListCapture(project,reachForm,()=>{const o=opts[Number(activity.e.value)];if(!phase.e.value||activity.e.value===""||!o||o.phase!==phase.e.value||!day.e.value||!Number.isInteger(Number(slot.e.value))||Number(slot.e.value)<1||Number(slot.e.value)>20)throw Error("Selecciona proyecto, actividad, fecha y sesión.");return {p_program:o.program_code,p_phase:o.phase,p_day:day.e.value,p_shift:shift.e.value,p_slot:Number(slot.e.value)}},alive,["field","coordinator"].includes(member.member_role));for(const e of [phase.e,activity.e,day.e,shift.e,slot.e])e.addEventListener("change",capture.scopeChanged);form.append(node("h2","1. Datos de la actividad"),node("p","Espacio de validación · sede territorial pendiente de configuración","section-caption"),grid,capture.box,reachForm.section,photoBlock,consent);
+   const reachForm=reachFields(),capture=localListCapture(project,reachForm,()=>{const o=opts[Number(activity.e.value)];if(!phase.e.value||activity.e.value===""||!o||o.phase!==phase.e.value||!day.e.value||!Number.isInteger(Number(slot.e.value))||Number(slot.e.value)<1||Number(slot.e.value)>20)throw Error("Selecciona proyecto, actividad, fecha y sesión.");return {p_program:o.program_code,p_phase:o.phase,p_day:day.e.value,p_shift:shift.e.value,p_slot:Number(slot.e.value)}},alive,["field","coordinator"].includes(member.member_role));for(const e of [phase.e,activity.e,day.e,shift.e,slot.e])e.addEventListener("change",capture.scopeChanged);form.append(node("h2","1. Datos de la actividad"),node("p","Espacio de validación · sede territorial pendiente de configuración","section-caption"),grid,capture.box,reachForm.section,consent);
    const exportActions=node("div",null,"actions"),draftPdf=node("button","Generar y descargar borrador PDF","btn secondary"),recentPdf=node("button","Descargar último reporte enviado (PDF)","btn");draftPdf.type=recentPdf.type="button";recentPdf.disabled=true;
    const exportStatus=node("p",null,"status");exportActions.append(button,draftPdf,recentPdf);form.append(node("h2","4. Guardar y descargar"),exportActions,exportStatus);
    let lastSubmitted=null;
    function currentContent(o,reach){const content=node("div");content.append(node("p","Actividad: "+o.activity_label+" · "+o.logical_code),node("p","Fecha: "+day.e.value+" · Turno: "+shift.e.value+" · Sesión: "+slot.e.value),node("h3","Estrategia"),node("p",strategy.e.value),node("h3","Resultados observados"),node("p",outcome.e.value||"No informado"),node("h3","Dificultades"),node("p",challenges.e.value||"No informadas"),reportReachDetail({...reach,attendances:Object.values(reach.age_sex).reduce((a,b)=>a+b,0),other_activity:other.e.value}));return content}
-   draftPdf.onclick=()=>{try{capture.assertNotDemo();const o=opts[Number(activity.e.value)];if(activity.e.value===""||!o||o.phase!==phase.e.value)throw Error("Selecciona proyecto y actividad antes de descargar.");const reach=reachForm.get(),photos=picker.get();savePdfReport("Borrador no enviado",projectPhase(o.phase),currentContent(o,reach),photos);exportStatus.textContent="Borrador generado. Aún no se ha enviado a Coordinación."}catch(e){exportStatus.textContent=e.message||"No se pudo generar el PDF."}};
+   draftPdf.onclick=()=>{try{const o=opts[Number(activity.e.value)];if(activity.e.value===""||!o||o.phase!==phase.e.value)throw Error("Selecciona proyecto y actividad antes de descargar.");const reach=reachForm.get(),photos=[];savePdfReport("Borrador no enviado",projectPhase(o.phase),currentContent(o,reach),photos);exportStatus.textContent="Borrador generado. Aún no se ha enviado a Coordinación."}catch(e){exportStatus.textContent=e.message||"No se pudo generar el PDF."}};
    recentPdf.onclick=()=>{if(!lastSubmitted)return;try{savePdfReport("Reporte enviado a coordinación",lastSubmitted.subtitle,lastSubmitted.content,lastSubmitted.photos);exportStatus.textContent="PDF del reporte enviado generado."}catch(e){exportStatus.textContent=e.message||"No se pudo descargar el PDF."}};
-   form.onsubmit=async e=>{e.preventDefault();if(!alive()||!check.checked)return;const o=opts[Number(activity.e.value)];if(!phase.e.value||activity.e.value===""||!o||o.phase!==phase.e.value){status.textContent="Selecciona el proyecto y su actividad.";return}let photos,reach,coded;try{photos=picker.get();coded=capture.getRows();reach=reachForm.get()}catch(err){status.textContent=err.message;return}button.disabled=true;try{await rpc(coded?"hh_submit_coded_activity":"hh_submit_activity",{p_project:project,p_space:o.space_id,p_day:day.e.value,p_shift:shift.e.value,p_slot:Number(slot.e.value),p_phase:o.phase,p_program:o.program_code,p_activity:o.activity_key,p_logical:o.logical_code,p_strategy:strategy.e.value,p_outcome:outcome.e.value,p_challenges:challenges.e.value,p_photos:photos,p_age_sex:reach.age_sex,p_vulnerabilities:reach.vulnerabilities,p_supplies:reach.supplies,p_other:other.e.value,...(coded?{p_rows:coded}:{})});if(alive()){lastSubmitted={subtitle:projectPhase(o.phase),content:currentContent(o,reach),photos};recentPdf.disabled=false;exportStatus.textContent="Reporte enviado. Puedes descargar su PDF aquí.";picker.clear();reachForm.clear();capture.clear();other.e.value="";strategy.e.value=outcome.e.value=challenges.e.value="";check.checked=false;status.textContent="Reporte guardado en PostgreSQL y enviado a coordinación.";await listReports()}}catch{if(alive())status.textContent="No se pudo guardar. Revisa la cantidad de insumos, los desagregados, la descripción de otra actividad y el turno/número de sesión."}finally{if(alive())button.disabled=false}};
+   form.onsubmit=async e=>{e.preventDefault();if(!alive()||!check.checked)return;const o=opts[Number(activity.e.value)];if(!phase.e.value||activity.e.value===""||!o||o.phase!==phase.e.value){status.textContent="Selecciona el proyecto y su actividad.";return}const photos=[];let reach,coded;try{coded=capture.getRows();reach=reachForm.get()}catch(err){status.textContent=err.message;return}button.disabled=true;try{await rpc(coded?"hh_submit_coded_activity":"hh_submit_activity",{p_project:project,p_space:o.space_id,p_day:day.e.value,p_shift:shift.e.value,p_slot:Number(slot.e.value),p_phase:o.phase,p_program:o.program_code,p_activity:o.activity_key,p_logical:o.logical_code,p_strategy:strategy.e.value,p_outcome:outcome.e.value,p_challenges:challenges.e.value,p_photos:photos,p_age_sex:reach.age_sex,p_vulnerabilities:reach.vulnerabilities,p_supplies:reach.supplies,p_other:other.e.value,...(coded?{p_rows:coded}:{})});if(alive()){lastSubmitted={subtitle:projectPhase(o.phase),content:currentContent(o,reach),photos};recentPdf.disabled=false;exportStatus.textContent="Reporte enviado. Puedes descargar su PDF aquí.";capture.clear();reachForm.clear();other.e.value="";strategy.e.value=outcome.e.value=challenges.e.value="";check.checked=false;status.textContent="Reporte guardado en PostgreSQL y enviado a coordinación.";await listReports()}}catch{if(alive())status.textContent="No se pudo guardar. Revisa la cantidad de insumos, los desagregados, la descripción de otra actividad y el turno/número de sesión."}finally{if(alive())button.disabled=false}};
    section.append(form,status,output);await listReports();
   }else if(mode==="coord"){
    const filterBox=node("section",null,"card"),grid=node("div",null,"grid");
