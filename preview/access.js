@@ -486,25 +486,46 @@ async function hhGeminiRequest(payload){
  const r=await fetch(BASE+"/functions/v1/humanhub-qwen-pilot",{method:"POST",headers:{apikey:KEY,Authorization:"Bearer "+accessToken,"Content-Type":"application/json"},body:JSON.stringify(payload),cache:"no-store",credentials:"omit",referrerPolicy:"no-referrer",redirect:"error"});
  const b=await r.json().catch(()=>({error:"unavailable"}));if(!r.ok){const e=Error(b.error||"unavailable");e.remaining=b.remaining;throw e}return b
 }
+
+// Local-only conservative parser: recognize plausible attendance rows; never infer sex.
+function parsePrivateAttendancePhoto(photo){
+ const out=[], seen=[];
+ const fold=v=>String(v).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+ const skip=/\b(?:autorizo|autorizacion|fundainil|observaciones|responsable|firma|actividad|fecha|total|registro|asistencia|proyecto|participantes|cedula|apellidos|nombres|telefono|direccion|consentimiento)\b/;
+ for(let line of String(photo.text??"").split(/\r?\n/)){
+  line=line.trim();if(!line||skip.test(fold(line)))continue;
+  line=line.replace(/^\d{1,3}[.)]?\s+(?=\p{L})/u,"").replace(/[|;]/g," ").replace(/\s+/g," ").trim();
+  // Age must be a standalone integer, optionally followed by an explicit sex marker.
+  const match=line.match(/^(.+?)\s+(\d{1,3})(?:\s+a(?:ñ|n)os?)?(?:\s+(F|M|FEMENINO|MASCULINO))?$/i);
+  if(!match)continue;
+  const age=Number(match[2]);if(age>120)continue;
+  // Remove identity-number tokens before retaining a possible name.
+  const name=match[1].replace(/(?:\b[VvEe][.-]?\s*)?\b\d[\d., -]{3,}\d\b/g," ").replace(/\s+/g," ").trim();
+  if(name.length<3||name.length>120||!/\p{L}/u.test(name)||/\d/.test(name))continue;
+  if((name.match(/\p{L}/gu)||[]).length<3)continue;
+  const marker=(match[3]||"").toUpperCase();
+  // Do not deduplicate automatically: duplicate rows must be reviewed.
+  out.push({name,surname:"",age,sex:marker==="F"||marker==="FEMENINO"?"female":marker==="M"||marker==="MASCULINO"?"male":"unknown",sourceRow:out.length+1,aiReview:true});
+ }
+ return out;
+}
 function nominalListCapture(reach,alive){
- const isManager=projects.some(p=>p.project_code==="EDUCO-SANDBOX"&&p.member_role==="manager");
- const box=node("section",null,"card"),status=node("p",null,"status"),summary=node("p","0 participantes","reach-total"),table=node("div",null,"chart-scroll"),camera=node("input"),gallery=node("input"),preview=node("img",null,"evidence-preview"),confirmation=node("label",null,"check"),confirmed=node("input"),add=node("button","Añadir participante","btn secondary"),clear=node("button","Limpiar lista","btn secondary"),generate=node("button","Generar lista con IA","btn wide");
- const sampleData="data:image/png;base64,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";
- let rows=[],active=true,testMode=false,busy=false,ready=false,revision=0,photoUrl="",sampleSelected=false;
+ const box=node("section",null,"card"),status=node("p",null,"status"),summary=node("p","0 participantes","reach-total"),table=node("div",null,"chart-scroll"),camera=node("input"),gallery=node("input"),preview=node("img",null,"evidence-preview"),confirmation=node("label",null,"check"),confirmed=node("input"),add=node("button","Añadir participante","btn secondary"),clear=node("button","Limpiar lista","btn secondary"),generate=node("button","Generar lista","btn wide");
+ let rows=[],active=true,testMode=false,busy=false,revision=0,photoUrl="",selectedFile=null;
  status.setAttribute("role","status");summary.setAttribute("aria-live","polite");preview.hidden=true;preview.alt="Vista previa de la lista";
  for(const e of [camera,gallery]){e.type="file";e.accept="image/*";e.hidden=true}camera.setAttribute("capture","environment");
  confirmed.type="checkbox";confirmation.append(confirmed,document.createTextNode(" He revisado cada fila y los desagregados."));
  for(const e of [add,clear,generate])e.type="button";
  const actions=node("div",null,"actions");
  function pick(label,inp){const b=node("button",label,"btn");b.type="button";b.onclick=()=>inp.click();return b}
- const cam=pick("Tomar fotografía",camera),gal=pick("Adjuntar fotografía",gallery),demo=node("button","Usar planilla de prueba","btn secondary");demo.type="button";
- actions.append(cam,gal);if(isManager)actions.append(demo);
- box.append(node("h3","Registro de participantes"),node("p","Gemini solo procesa la planilla ficticia integrada durante esta prueba. Las demás fotos permanecen en tu dispositivo para revisión manual.","section-caption"),actions,camera,gallery,preview);
- if(isManager)box.append(generate);
+ const cam=pick("Tomar fotografía",camera),gal=pick("Adjuntar fotografía",gallery);
+ actions.append(cam,gal);
+ box.append(node("h3","Registro de participantes"),node("p","La fotografía se lee en este dispositivo mediante OCR. Revisa especialmente los manuscritos. La prueba no guarda nombres ni fotografías ni envía datos a servicios de IA externos.","section-caption"),actions,camera,gallery,preview);
+ box.append(generate);
  const editActions=node("div",null,"actions");editActions.append(add,clear);
  box.append(status,node("h3","Lista editable de participantes"),table,editActions,summary,confirmation);
- function sync(){cam.disabled=gal.disabled=busy||testMode;demo.disabled=busy;add.disabled=busy||rows.length>=100;clear.disabled=busy;generate.disabled=!isManager||!ready||!sampleSelected||busy}
- function dropPhoto(){if(photoUrl)URL.revokeObjectURL(photoUrl);photoUrl="";preview.removeAttribute("src");preview.hidden=true;sampleSelected=false;camera.value=gallery.value=""}
+ function sync(){cam.disabled=gal.disabled=busy;add.disabled=busy||rows.length>=100;clear.disabled=busy;generate.disabled=!selectedFile||busy}
+ function dropPhoto(){if(photoUrl)URL.revokeObjectURL(photoUrl);photoUrl="";preview.removeAttribute("src");preview.hidden=true;selectedFile=null;camera.value=gallery.value=""}
  function recalc(){reach.fill(rows,rows.length>0||testMode);const ages=rows.filter(r=>Number.isInteger(r.age)&&r.age>=0&&r.age<=120).length;summary.textContent=(testMode?"ENSAYO · ":"")+rows.length+" participantes · "+(rows.length-ages)+" edades sin informar";confirmed.checked=false;sync()}
  function render(){
   table.replaceChildren();
@@ -524,28 +545,29 @@ function nominalListCapture(reach,alive){
  }
  function reset(){revision++;dropPhoto();rows=[];testMode=false;busy=false;status.textContent="";render();recalc()}
  function selectPhoto(file){
-  if(!file||busy||testMode||!active)return;
+  if(!file||busy||!active)return;
   if(!file.type.startsWith("image/")||file.size>15*1024*1024){status.textContent="Selecciona una imagen de hasta 15 MB.";return}
-  revision++;dropPhoto();photoUrl=URL.createObjectURL(file);preview.src=photoUrl;preview.hidden=false;
-  status.textContent="Fotografía disponible para revisión local. Puedes añadir filas manualmente. Para probar Gemini, usa la planilla de prueba.";sync();
+  if(rows.length&&!confirm("La nueva fotografía reemplazará la lista actual. ¿Continuar?")){camera.value=gallery.value="";return}reset();selectedFile=file;testMode=true;photoUrl=URL.createObjectURL(file);preview.src=photoUrl;preview.hidden=false;
+  status.textContent="Fotografía lista. Pulsa Generar lista para leerla localmente.";recalc();
  }
  camera.onchange=()=>selectPhoto(camera.files?.[0]);gallery.onchange=()=>selectPhoto(gallery.files?.[0]);
- demo.onclick=()=>{if(busy)return;if(rows.length&&!testMode&&!confirm("La prueba reemplazará la lista actual. ¿Continuar?"))return;reset();preview.src=sampleData;preview.hidden=false;sampleSelected=true;status.textContent="Planilla ficticia seleccionada. Pulsa Generar lista con IA.";sync()};
  add.onclick=()=>{if(busy||rows.length>=100)return;rows.push({name:"",surname:"",document:"",age:null,sex:"unknown",sourceRow:rows.length+1});render();recalc()};
  clear.onclick=reset;
  generate.onclick=async()=>{
-  if(!ready||!sampleSelected||busy||!active||!isManager)return;
-  if(!confirm("Procesar la planilla ficticia con Gemini. Puede consumir saldo de Google. El resultado no podrá enviarse ni descargarse. ¿Continuar?"))return;
-  busy=true;testMode=true;const id=++revision;sync();status.textContent="Generando lista…";
+  if(!selectedFile||busy||!active)return;
+  if(rows.length&&!confirm("La lectura reemplazará las filas actuales. ¿Continuar?"))return;
+  const file=selectedFile,id=++revision;busy=true;testMode=true;confirmed.checked=false;sync();status.textContent="Leyendo fotografía en el dispositivo…";
   try{
-   const r=await hhGeminiRequest({action:"recognize",synthetic:true});if(!alive()||!active||id!==revision)return;
-   if(r.testOnly!==true||!["gemini-3.5-flash-lite","gemini-3.6-flash"].includes(r.model))throw Error("invalid_result");
-   rows=hhParseAIImport(JSON.stringify(r.list));render();recalc();status.textContent="Lista generada. Revisa y corrige las filas. El cuadro inferior se actualizó automáticamente. ENSAYO: no se puede enviar.";
-  }catch(e){if(alive()&&active&&id===revision)status.textContent="No se pudo generar la lista. "+({not_configured:"Falta la clave de Gemini.",quota:"Límite de pruebas alcanzado.",provider_limit:"Límite temporal de Google.",invalid_result:"Lectura incompleta; revisa la muestra."}[e.message]||"Verifica la conexión y vuelve a intentar.")}
+   const result=await ocrLocalPhotos([file],t=>{if(alive()&&active&&id===revision)status.textContent=t},()=>alive()&&active&&id===revision);
+   if(!alive()||!active||id!==revision)return;
+   const next=result.flatMap(parsePrivateAttendancePhoto);
+   if(!next.length){status.textContent="No se pudieron distinguir filas. Puedes introducirlas manualmente o intentar una foto más nítida.";return}
+   if(next.length>100){status.textContent="Se detectaron más de 100 filas. Fotografía una sección más pequeña.";return}
+   rows=next;render();recalc();status.textContent="Se prepararon "+rows.length+" filas para revisión. Corrige nombres, edades y sexo según el original. Los desagregados se actualizan automáticamente. Prueba local: no se enviará un reporte.";
+  }catch{if(alive()&&active&&id===revision)status.textContent="No se pudo leer la fotografía. Intenta otra imagen o añade filas manualmente."}
   finally{if(id===revision){busy=false;sync()}}
  };
- if(isManager)(async()=>{try{const r=await hhGeminiRequest({action:"status"});if(!alive())return;ready=r.configured===true&&r.testOnly===true&&r.model==="gemini-3.5-flash-lite";if(!ready)status.textContent="Gemini no está disponible para la prueba."}catch(e){if(alive())status.textContent=e.message==="not_configured"?"Falta GEMINI_API_KEY en Supabase.":"No se pudo comprobar Gemini."}finally{sync()}})();
- function assertNotDemo(){if(testMode||busy)throw Error("Limpia la prueba de Gemini antes de enviar o descargar un reporte.")}
+ function assertNotDemo(){if(testMode||busy)throw Error("Limpia la prueba de lectura antes de enviar o descargar un reporte.")}
  render();sync();
  return {box,clear:reset,setActive(v){active=v;box.hidden=!v;if(!v)reset()},assertNotDemo,getRows(){assertNotDemo();if(!rows.length)return null;if(rows.some(r=>!r.name.trim()||!Number.isInteger(r.age)||r.age<0||r.age>120)||!confirmed.checked)throw Error("Revisa los nombres y edades y confirma la lista.");const keys=rows.map(r=>r.name.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/\s+/g," ").trim()+"|"+r.age);if(new Set(keys).size!==keys.length)throw Error("Hay posibles duplicados de nombre y edad. Revísalos.");reach.fill(rows,true);return null},scopeChanged(){}};
 }
