@@ -494,48 +494,48 @@ async function hhQwenImage(file){
  }finally{URL.revokeObjectURL(url)}
 }
 function nominalListCapture(reach,alive){
+ const isManager=projects.some(p=>p.project_code==="EDUCO-SANDBOX"&&p.member_role==="manager");
  const box=node("section",null,"card"),status=node("p",null,"status"),table=node("div"),summary=node("p",null,"reach-total"),camera=node("input"),gallery=node("input"),confirmation=node("label",null,"check"),confirmed=node("input"),add=node("button","Añadir participante","btn secondary"),clear=node("button","Limpiar lista","btn secondary");
  let rows=[],reading=false,revision=0,active=true,unresolved=false,gridPicker=null,qwenBusy=false,qwenReset=()=>{};
  for(const e of [camera,gallery]){e.type="file";e.accept="image/*";e.hidden=true}camera.setAttribute("capture","environment");gallery.multiple=true;
  confirmed.type="checkbox";confirmation.append(confirmed,document.createTextNode(" Confirmo que revisé cada fila y que esta lista de ensayo no contiene datos reales."));
  add.type=clear.type="button";const actions=node("div",null,"actions");
- function pick(label,inp){const b=node("button",label,"btn");b.type="button";b.onclick=()=>inp.click();actions.append(b);return b}
- const camBtn=pick("Tomar foto de la lista",camera),galBtn=pick("Adjuntar listas",gallery);actions.append(add,clear);
- box.append(node("h3","Lista de participantes · Nombre, apellido, cédula y edad"),node("p","Usa únicamente nombres inventados durante la validación. Las fotos, nombres y cédulas se mantienen en la memoria de este dispositivo; no se envían a Supabase ni se incorporan al PDF. Las cantidades sí se guardan.","section-caption"),actions,camera,gallery,status,summary,table,confirmation,node("p","Si no aparece sexo en la lista, queda sin informar. Selecciónalo solo si el dato está disponible. La recurrencia nominal aún no está habilitada.","section-caption"));
- const aiBox=node("section",null,"card hh-ai-import"),aiText=fieldControl("Pegar resultado JSON de ChatGPT","textarea"),aiStatus=node("p",null,"status"),aiFile=node("input"),aiApply=node("button","Importar lista y calcular cantidades","btn wide"),aiCopy=node("button","Copiar instrucciones para ChatGPT","btn secondary"),aiSample=node("button","Probar con 10 participantes de ensayo","btn secondary"),aiAttach=node("button","Abrir archivo JSON","btn secondary");
- aiText.e.maxLength=70000;aiText.e.placeholder='{"version":1,"participantes":[...]}';aiFile.type="file";aiFile.accept=".json,application/json";aiFile.hidden=true;
- for(const b of [aiApply,aiCopy,aiSample,aiAttach])b.type="button";
- const aiActions=node("div",null,"actions");aiActions.append(aiCopy,aiSample,aiAttach);
- const promptDetails=node("details"),promptText=node("textarea");promptText.value=HH_IMPORT_PROMPT;promptText.readOnly=true;promptText.setAttribute("aria-label","Instrucciones para copiar a ChatGPT");promptDetails.append(node("summary","Ver instrucciones para ChatGPT"),promptText);
- const openChat=node("a","Abrir ChatGPT en otra pestaña","btn secondary");openChat.href="https://chatgpt.com/";openChat.target="_blank";openChat.rel="noopener noreferrer";aiActions.append(openChat);
- aiBox.append(node("h3","Método recomendado: importar lista desde ChatGPT"),node("p","1. Copia las instrucciones. 2. En ChatGPT, adjunta una planilla de ensayo con datos inventados. 3. Copia el resultado JSON y pégalo aquí. 4. Pulsa Importar lista. HumanHub no analiza la fotografía mediante ChatGPT directamente; este método no realiza llamadas de API.","section-caption"),aiActions,promptDetails,aiFile,aiText.l,aiApply,aiStatus);
- box.insertBefore(aiBox,actions);
- if(projects.some(p=>p.project_code==="EDUCO-SANDBOX"&&p.member_role==="manager")){
-  const qb=node("section",null,"card"),state=node("p","Comprueba la conexión antes de procesar.","status"),quota=node("p","Cuota de HumanHub: hasta 50 intentos en 24 horas.","reach-total"),check=node("button","Comprobar conexión Qwen","btn secondary"),take=node("button","Tomar foto con Qwen","btn"),choose=node("button","Adjuntar planilla de ensayo","btn secondary"),cameraAI=node("input"),fileAI=node("input"),confirmAI=node("input"),attest=node("label",null,"check"),buttons=node("div",null,"actions");let ready=false;
-  for(const e of [cameraAI,fileAI]){e.type="file";e.accept="image/*";e.hidden=true}cameraAI.setAttribute("capture","environment");for(const e of [check,take,choose])e.type="button";take.disabled=choose.disabled=true;confirmAI.type="checkbox";attest.append(confirmAI,document.createTextNode(" Confirmo que la fotografía contiene exclusivamente datos inventados. Autorizo enviarla a OpenRouter para probar Qwen."));
-  buttons.append(check,take,choose);qb.append(node("h3","IA visual Qwen · Prueba de gerencia"),node("p","Una foto → una solicitud. Solo documentos de ensayo, nunca nombres, cédulas o fotografías reales de beneficiarios. Se envía la imagen al proveedor externo; no se guarda en HumanHub. Los datos extraídos necesitan revisión.","notice"),quota,attest,buttons,cameraAI,fileAI,state);box.insertBefore(qb,aiBox);
-  const sync=()=>{take.disabled=choose.disabled=!ready||!confirmAI.checked||qwenBusy};
-  confirmAI.onchange=sync;qwenReset=()=>{confirmAI.checked=false;cameraAI.value=fileAI.value="";sync()};
-  const labels={not_configured:"Falta configurar la clave API en Supabase.",invalid_key:"La clave de OpenRouter no fue aceptada.",no_free_model:"Qwen gratuito no está disponible o cambió de tarifa. No se envió la foto.",provider_unavailable:"No hay un proveedor gratuito que cumpla las condiciones o está saturado. No se usará un modelo de pago.",provider_limit:"OpenRouter alcanzó su cuota o capacidad.",quota:"Límite de solicitudes alcanzado.",invalid_result:"Qwen devolvió un resultado que no se pudo validar.",incomplete:"Respuesta incompleta o no válida.",image:"Imagen no admitida o demasiado grande.",session:"Vuelve a iniciar sesión.",manager:"Solo gerencia puede realizar esta prueba.",unavailable:"No se pudo conectar al servicio."};
-  function showQuota(r){if(Number.isInteger(r.remaining))quota.textContent="Intentos disponibles en HumanHub: "+r.remaining+" / 50 (últimas 24 horas)."}
-  check.onclick=async()=>{check.disabled=true;try{const r=await hhQwenRequest({action:"status"});if(!alive()||!active)return;ready=r.configured===true;showQuota(r);state.textContent=ready?"Clave configurada. Falta probar la disponibilidad y lectura de Qwen con una planilla de ensayo.":"Falta configurar OPENROUTER_API_KEY en Supabase → Edge Functions → Secrets."}catch(e){ready=false;state.textContent=labels[e.message]||labels.unavailable}finally{check.disabled=false;sync()}};
-  async function process(file){cameraAI.value=fileAI.value="";if(!file||!ready||!confirmAI.checked||qwenBusy||reading||gridPicker?.isBusy()||!active)return;if(rows.length&&!confirm("¿Sustituir la lista actual por los resultados de Qwen?"))return;
-   qwenBusy=true;const generation=++revision;sync();check.disabled=true;state.textContent="Preparando fotografía de ensayo…";confirmed.checked=false;
-   try{const image=await hhQwenImage(file);if(!alive()||!active||generation!==revision)return;state.textContent="Qwen está interpretando la planilla…";const r=await hhQwenRequest({action:"recognize",synthetic:true,image});if(!alive()||!active||generation!==revision)return;showQuota(r);const next=hhParseAIImport(JSON.stringify(r.list));rows=next;unresolved=false;render();recalc();state.textContent=next.length+" filas extraídas. Verifica los nombres y edades con la planilla y confirma la lista."}
-   catch(e){if(alive()&&active&&generation===revision){showQuota(e);state.textContent=labels[e.message]||"No se pudo procesar la lista. No se utilizará ningún modelo de pago."}}finally{qwenBusy=false;check.disabled=false;confirmAI.checked=false;sync()}
+ function pick(label,inp){const b=node("button",label,"btn");b.type="button";b.onclick=()=>inp.click();return b}
+ const camBtn=pick("Tomar foto de la lista",camera),galBtn=pick("Adjuntar listas",gallery);if(!isManager)actions.append(camBtn,galBtn);actions.append(add,clear);
+ box.append(node("h3","Lista de participantes"),node("p","Revisa los datos reconocidos y corrige cualquier error antes de confirmar.","section-caption"),actions,camera,gallery,status,summary,table,confirmation);
+ if(isManager){
+  const qb=node("section",null,"card"),state=node("p","Comprobando conexión…","status"),take=node("button","Tomar foto","btn secondary"),choose=node("button","Seleccionar foto","btn secondary"),processBtn=node("button","Procesar foto","btn"),cameraAI=node("input"),fileAI=node("input"),buttons=node("div",null,"actions");
+  let ready=false,selectedFile=null;
+  for(const e of [cameraAI,fileAI]){e.type="file";e.accept="image/*";e.hidden=true}
+  cameraAI.setAttribute("capture","environment");
+  for(const b of [take,choose,processBtn])b.type="button";
+  processBtn.disabled=take.disabled=choose.disabled=true;
+  buttons.append(take,choose,processBtn);
+  qb.append(node("h3","Lectura de lista con IA"),node("p","Solo planillas de prueba con datos inventados. La fotografía se envía a OpenRouter para leerla y no se guarda en HumanHub.","section-caption"),buttons,cameraAI,fileAI,state);
+  box.insertBefore(qb,actions);
+  const sync=()=>{take.disabled=choose.disabled=!ready||qwenBusy;processBtn.disabled=!ready||!selectedFile||qwenBusy};
+  qwenReset=()=>{selectedFile=null;cameraAI.value=fileAI.value="";sync()};
+  const labels={not_configured:"Falta configurar la clave de OpenRouter.",invalid_key:"La clave de OpenRouter no fue aceptada.",no_free_model:"Qwen gratuito no está disponible. No se envió la fotografía.",provider_unavailable:"El proveedor gratuito no está disponible. No se usará un modelo de pago.",provider_limit:"OpenRouter alcanzó su límite temporal.",quota:"Se alcanzó el límite de pruebas.",invalid_result:"La respuesta de Qwen no pudo validarse.",incomplete:"La respuesta llegó incompleta.",image:"No se pudo abrir la imagen. Prueba con JPG o PNG de hasta 15 MB.",session:"La sesión venció. Inicia sesión nuevamente.",manager:"Esta prueba está disponible solo para gerencia.",unavailable:"No se pudo conectar con el servicio."};
+  async function process(file){
+   if(!file||!ready||qwenBusy||reading||gridPicker?.isBusy()||!active)return;
+   const warning=rows.length
+    ?"Esta prueba reemplazará la lista actual. Usa solo datos inventados. La foto se enviará a OpenRouter y no se guardará en HumanHub. ¿Continuar?"
+    :"Usa solo datos inventados. La foto se enviará a OpenRouter y no se guardará en HumanHub. ¿Procesar?";
+   if(!confirm(warning))return;
+   qwenBusy=true;const generation=++revision;sync();state.textContent="Procesando fotografía…";confirmed.checked=false;
+   try{
+    const image=await hhQwenImage(file);if(!alive()||!active||generation!==revision)return;
+    const r=await hhQwenRequest({action:"recognize",synthetic:true,image});if(!alive()||!active||generation!==revision)return;
+    const next=hhParseAIImport(JSON.stringify(r.list));rows=next;unresolved=false;render();recalc();
+    state.textContent=next.length+" filas reconocidas. Revisa y corrige la tabla antes de confirmar.";
+   }catch(e){if(alive()&&active&&generation===revision)state.textContent=labels[e.message]||"No se pudo procesar la fotografía. No se utilizará ningún modelo de pago."}
+   finally{qwenBusy=false;selectedFile=null;cameraAI.value=fileAI.value="";sync()}
   }
-  take.onclick=()=>cameraAI.click();choose.onclick=()=>fileAI.click();cameraAI.onchange=()=>process(cameraAI.files?.[0]);fileAI.onchange=()=>process(fileAI.files?.[0]);
+  function selected(e){selectedFile=e.target.files?.[0]||null;if(e.target===cameraAI)fileAI.value="";else cameraAI.value="";state.textContent=selectedFile?"Fotografía seleccionada. Pulsa Procesar foto.":"Selecciona una fotografía.";sync()}
+  take.onclick=()=>cameraAI.click();choose.onclick=()=>fileAI.click();processBtn.onclick=()=>process(selectedFile);
+  cameraAI.onchange=selected;fileAI.onchange=selected;
+  (async()=>{try{const r=await hhQwenRequest({action:"status"});if(!alive()||!active)return;ready=r.configured===true;state.textContent=ready?"Conexión lista. Selecciona una fotografía de prueba.":"Falta configurar OPENROUTER_API_KEY en Supabase."; }catch(e){ready=false;state.textContent=labels[e.message]||"No se pudo comprobar la conexión."}finally{sync()}})();
  }
- aiCopy.onclick=async()=>{try{await navigator.clipboard.writeText(HH_IMPORT_PROMPT);aiStatus.textContent="Instrucciones copiadas. Pégalas en ChatGPT junto con tu planilla de ensayo."}catch{promptDetails.open=true;promptText.focus();promptText.select();aiStatus.textContent="Selecciona y copia las instrucciones."}};
- aiSample.onclick=()=>{if(qwenBusy||reading||gridPicker?.isBusy()){aiStatus.textContent="Finaliza primero el reconocimiento.";return}if(rows.length&&!confirm("¿Sustituir las filas actuales por diez participantes de ensayo?"))return;reset();aiText.e.value=HH_IMPORT_SAMPLE;applyImport(true)};
- aiAttach.onclick=()=>aiFile.click();
- aiFile.onchange=async()=>{const file=aiFile.files?.[0];aiFile.value="";if(!file)return;if(file.size>70000){aiStatus.textContent="El archivo supera 70 KB.";return}try{const value=await file.text();if(alive()&&active)aiText.e.value=value}catch{aiStatus.textContent="No se pudo abrir el archivo."}};
- function applyImport(replace=false){if(qwenBusy||reading||gridPicker?.isBusy()){aiStatus.textContent="Finaliza primero el reconocimiento de la fotografía.";return}try{
-  const next=hhParseAIImport(aiText.e.value);if((replace?0:rows.length)+next.length>100)throw Error("Máximo 100 filas por sesión.");
-  if(rows.length&&!replace&&!confirm("¿Añadir esta lista a las filas existentes? Para sustituirlas, limpia primero la lista."))return;
-  if(replace)rows=[];rows.push(...next);unresolved=false;render();recalc();aiText.e.value="";aiStatus.textContent=next.length+" filas importadas; "+next.filter(r=>r.aiReview).length+" requieren revisión especial. Confirma la lista antes de enviar.";
- }catch(e){aiStatus.textContent=e.message||"No se pudo importar la lista."}}
- aiApply.onclick=()=>applyImport(false);
  const validAge=r=>Number.isInteger(r.age)&&r.age>=0&&r.age<=120;
  const complete=r=>!!r.name.trim()&&(r.sourceRow!=null||!!r.surname.trim())&&validAge(r);
  function recalc(){const eligible=rows.filter(complete),aged=rows.filter(validAge);reach.fill(aged);summary.textContent=rows.length+" filas · "+aged.length+" edades contabilizadas · "+(rows.length-aged.length)+" edades pendientes · "+eligible.length+" filas completas";confirmed.checked=false}
@@ -553,7 +553,7 @@ function nominalListCapture(reach,alive){
   }
   if(!rows.length)table.append(node("p","Todavía no hay participantes en la lista.","section-caption"));
  }
- function reset(){revision++;qwenReset();gridPicker?.clear();aiText.e.value="";aiStatus.textContent="";aiFile.value="";rows=[];unresolved=false;confirmed.checked=false;status.textContent="";camera.value=gallery.value="";render();recalc()}
+ function reset(){revision++;qwenReset();gridPicker?.clear();rows=[];unresolved=false;confirmed.checked=false;status.textContent="";camera.value=gallery.value="";render();recalc()}
  async function read(files){
   const batch=Array.from(files);camera.value=gallery.value="";if(!batch.length||reading||!active)return;
   if(batch.length>10){status.textContent="Máximo 10 fotos por carga.";return}
@@ -569,8 +569,8 @@ function nominalListCapture(reach,alive){
  }
  camera.onchange=()=>read(camera.files);gallery.onchange=()=>read(gallery.files);
  add.onclick=()=>{if(rows.length>=100){status.textContent="Máximo 100 filas por sesión.";return}rows.push({name:"",surname:"",age:null,sex:"unknown",raw:"",confidence:null});unresolved=false;render();recalc()};
- clear.onclick=reset;gridPicker=hhFormPhotoPicker((next,key)=>{const otherRows=rows.filter(r=>r.photoKey!==key);if(otherRows.length+next.length>100){unresolved=true;status.textContent="La lista supera 100 filas. Retira filas antes de continuar.";return}rows=[...otherRows,...next.map(r=>({...r,photoKey:key}))];unresolved=false;render();recalc()},()=>alive()&&active,status);const legacy=node("details",null,"card");legacy.append(node("summary","Método alternativo: cámara y OCR local (Tesseract)"),node("p","Lectura experimental. No usa ChatGPT y puede fallar con escritura manuscrita. Si los campos quedan vacíos, utiliza la importación de IA o corrígelos manualmente.","notice"),gridPicker.box,camBtn,galBtn);box.insertBefore(legacy,actions);
- const showCounts=node("button","Ver cuadro de beneficiarios","btn secondary");showCounts.type="button";showCounts.onclick=()=>reach.section.scrollIntoView({block:"start",behavior:"smooth"});actions.append(showCounts);render();
+ clear.onclick=reset;if(!isManager){gridPicker=hhFormPhotoPicker((next,key)=>{const otherRows=rows.filter(r=>r.photoKey!==key);if(otherRows.length+next.length>100){unresolved=true;status.textContent="La lista supera 100 filas. Retira filas antes de continuar.";return}rows=[...otherRows,...next.map(r=>({...r,photoKey:key}))];unresolved=false;render();recalc()},()=>alive()&&active,status);const legacy=node("details",null,"card");legacy.append(node("summary","Método alternativo: cámara y OCR local"),node("p","Lectura local en este dispositivo.","section-caption"),gridPicker.box,camBtn,galBtn);box.insertBefore(legacy,actions)}
+render();
  return {box,clear:reset,setActive(v){active=v;revision++;gridPicker?.setActive(v);box.hidden=!v;if(v){render();recalc()}},getRows(){if(qwenBusy||reading||gridPicker?.isBusy())throw Error("Espera a que termine la lectura de la lista.");if(unresolved)throw Error("Repite la lectura o limpia la lista no reconocida.");if(!rows.length)return null;if(rows.some(r=>!complete(r))||!confirmed.checked)throw Error("Revisa las filas incompletas y confirma la lista antes de enviar.");const docs=rows.map(r=>(r.document??"").replace(/\D/g,"")).filter(Boolean);if(new Set(docs).size!==docs.length)throw Error("Hay cédulas repetidas. Revisa la lista; no se eliminarán registros automáticamente.");const keys=rows.map(r=>(r.name+" "+r.surname).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/\s+/g," ").trim()+"|"+r.age);if(new Set(keys).size!==keys.length)throw Error("Hay coincidencias de nombre y edad. Revisa si la lista contiene registros duplicados antes de continuar.");reach.fill(rows);return null},scopeChanged(){}};
 }
 function codedListCapture(project,reach,getScope,alive,canSave){
