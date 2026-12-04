@@ -1,5 +1,5 @@
 // Builds an isolated, non-persistent visual preview from the actual UI.
-import { readFile, writeFile, mkdir, rm, copyFile, readdir } from "node:fs/promises";
+import { readFile, writeFile, mkdir, rm, copyFile } from "node:fs/promises";
 const out="sandbox-dist";
 await rm(out,{recursive:true,force:true});
 await mkdir(out+"/intelligence",{recursive:true});
@@ -38,19 +38,12 @@ await copyFile("preview/access.html",out+"/acceso.html");
 for(const f of ["portal.js","portal.css","educo-logo.svg","access.js"])await copyFile("preview/"+f,out+"/intelligence/"+f);
 console.log("Static HumanHub preview built: "+indicators.length+" indicators; no backend, no credentials, no data writes.");
 
- // Serve OCR and PDF assets from the application origin. No runtime CDN or photo uploads.
+ // Serve only the PDF library; vision runs in the browser's built-in model.
  const vendor=out+"/intelligence/vendor";
- await mkdir(vendor+"/ocr/core",{recursive:true});
- await mkdir(vendor+"/ocr/lang",{recursive:true});
- await copyFile("node_modules/tesseract.js/dist/tesseract.min.js",vendor+"/ocr/tesseract.min.js");
- await copyFile("node_modules/tesseract.js/dist/worker.min.js",vendor+"/ocr/worker.min.js");
- const coreFiles=(await readdir("node_modules/tesseract.js-core")).filter(x=>/^tesseract-core.*\.(js|wasm)$/.test(x));
- if(!coreFiles.some(x=>x.endsWith(".wasm.js"))||!coreFiles.some(x=>x.endsWith(".wasm")))throw new Error("OCR core assets missing");
- for(const f of coreFiles)await copyFile("node_modules/tesseract.js-core/"+f,vendor+"/ocr/core/"+f);
- await copyFile("node_modules/@tesseract.js-data/spa/4.0.0_best_int/spa.traineddata.gz",vendor+"/ocr/lang/spa.traineddata.gz");
+ await mkdir(vendor,{recursive:true});
  await copyFile("node_modules/jspdf/dist/jspdf.umd.min.js",vendor+"/jspdf.umd.min.js");
  for(const file of ["index.html","acceso.html"]){
    const html=await readFile(out+"/"+file,"utf8");
    await writeFile(out+"/"+file,html.replace("</head>",'<script src="/intelligence/vendor/jspdf.umd.min.js" defer></script></head>'));
  }
- console.log("Local OCR worker/core/Spanish model and PDF assets copied.");
+ console.log("Local PDF assets copied.");
