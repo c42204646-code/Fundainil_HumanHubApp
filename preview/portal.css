@@ -34,3 +34,37 @@
 .staff-progress-counts { display:block; padding:4px 0 0; color:var(--muted); font-size:.88rem; }
 .staff-progress-table { margin:8px 0; }
 .staff-progress-table td:first-child { min-width:13rem; }
+
+.mera-dashboard { display:grid; gap:12px; min-width:0; }
+.mera-dashboard > * { min-width:0; }
+.mera-filter .grid { align-items:end; }
+.mera-dashboard .metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr)); margin-top:2px; }
+.mera-dashboard .metric { background:#fff; border-top:3px solid #2370a5; }
+.mera-dashboard .metric strong { color:var(--navy); }
+.mera-chart-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,355px),1fr)); gap:12px; margin:12px 0; }
+.mera-chart { margin:0; padding:14px; min-width:0; border:1px solid var(--border); border-radius:12px; background:#fff; break-inside:avoid; }
+.mera-chart h3 { margin:0 0 9px; font-size:1rem; color:var(--navy); }
+.mera-chart-scroll { overflow:auto; }
+.mera-chart canvas { display:block; width:100%; height:auto; min-width:420px; }
+.mera-chart-data, .mera-target-detail { margin:9px 0; }
+.mera-chart-data summary, .mera-target-detail summary { cursor:pointer; color:var(--navy); font-weight:650; padding:6px 0; }
+.mera-legend { display:flex; flex-wrap:wrap; gap:10px; margin:0 0 5px; font-size:.82rem; color:var(--muted); }
+.mera-key::before { content:""; display:inline-block; width:.68rem; height:.68rem; margin-right:5px; border-radius:3px; }
+.mera-key-0::before { background:#2467a2; }
+.mera-key-1::before { background:#0c8165; }
+.mera-key-2::before { background:#ad6b22; }
+.mera-goal-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr)); gap:12px; }
+.mera-goal { background:#f5f9fd; border:1px solid var(--border); border-radius:10px; padding:13px; break-inside:avoid; }
+.mera-goal h3 { margin:0; font-size:.96rem; color:var(--navy); }
+.mera-goal progress { width:100%; height:10px; accent-color:var(--green); }
+.mera-goal-total { font-size:1.28rem; font-weight:750; color:var(--navy); margin:7px 0; }
+@media print {
+ #print-report .mera-chart-scroll { overflow:visible; }
+ #print-report .mera-chart canvas { width:100%; min-width:0; }
+ #print-report .mera-chart-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+.participant-identity { min-width:13rem; }
+.participant-identity .actions { margin:4px 0; gap:4px; justify-content:flex-start; }
+.participant-identity .btn { padding:5px 8px; font-size:.8rem; }
+.participant-identity .status, .participant-identity .section-caption { margin:3px 0; overflow-wrap:anywhere; }
+.participant-candidates { display:flex; flex-wrap:wrap; gap:5px; }
