@@ -3,7 +3,17 @@
 const HH_PARTICIPANT_CODE=/^HH-[A-F0-9]{12}$/;
 const HH_NEW_PARTICIPANT_CODES=new Set(["new","new_distinct"]);
 
-function participantIdentityControl({project,name,initial="",editable,changed,position}){
+const normalizedIdentityName=value=>value.trim().replace(/\s+/g," ").toLowerCase();
+
+async function lookupParticipantCodes(project,name){
+ const codes=await rpc("hh_find_participant_codes",{p_project:project,p_name:name});
+ if(!Array.isArray(codes)||codes.some(code=>typeof code!=="string"||!HH_PARTICIPANT_CODE.test(code))){
+  throw Error("Invalid lookup response");
+ }
+ return [...new Set(codes)];
+}
+
+function participantIdentityControl({project,name,initial="",initialMatches=[],editable,changed,position}){
  const box=node("div",null,"participant-identity"),input=node("input"),actions=node("div",null,"actions");
  const find=node("button","Buscar por nombre","btn secondary"),issue=node("button","Generar código nuevo","btn secondary");
  const status=node("p",null,"section-caption"),matches=node("div",null,"participant-candidates");
@@ -16,37 +26,48 @@ function participantIdentityControl({project,name,initial="",editable,changed,po
   input.placeholder=HH_NEW_PARTICIPANT_CODES.has(code)?"Al guardar se generará":"HH-…";
   issue.textContent=HH_NEW_PARTICIPANT_CODES.has(code)?"Cancelar código nuevo":"Generar código nuevo";
  }
- function choose(value){
+ function choose(value,deferred=false){
   if(!editable())return;
-  search++;find.disabled=issue.disabled=false;code=value;matches.replaceChildren();status.textContent="";show();changed(code);
+  search++;find.disabled=issue.disabled=false;code=value;matches.replaceChildren();status.textContent="";show();changed(code,deferred);
  }
  input.oninput=()=>choose(input.value.trim().toUpperCase());
+ function offerChoices(codes,term,allowNew,automatic=false){
+  status.textContent=codes.length
+   ?"Coincidencia de nombre. Reutiliza un código si es la misma persona o confirma que es nueva."
+   :"Sin coincidencias exactas. Si conoces el código, escríbelo.";
+  for(const candidate of codes){
+   const select=node("button",candidate,"btn secondary");select.type="button";select.onclick=()=>{
+    if(name().trim()===term)choose(candidate);
+   };matches.append(select);
+  }
+  if(allowNew){
+   const different=node("button","Es una persona distinta","btn secondary");different.type="button";
+   different.onclick=()=>{
+    if(!editable()||name().trim()!==term)return;
+    beforeIssue=code;choose("new_distinct");status.textContent="Se generará un código nuevo al guardar.";
+   };
+   matches.append(different);
+  }
+  if(automatic){
+   const pending=node("button","Dejar vínculo pendiente","btn secondary");pending.type="button";
+   pending.onclick=()=>{if(name().trim()===term)choose("",true)};
+   matches.append(pending);
+  }
+ }
  async function searchCodes(forIssue){
   if(!editable())return;
   const term=name().trim();
   if(term.length<3){status.textContent="Escribe el nombre completo para buscar.";return}
   const version=++search;find.disabled=issue.disabled=true;matches.replaceChildren();status.textContent="Buscando códigos…";
   try{
-   const codes=await rpc("hh_find_participant_codes",{p_project:project,p_name:term});
+   const codes=await lookupParticipantCodes(project,term);
    if(!editable()||version!==search||name().trim()!==term)return;
-   if(!Array.isArray(codes))throw Error("Invalid lookup response");
    if(forIssue&&!codes.length&&!code){
     beforeIssue=code;choose("new");
     status.textContent="Se generará el código al guardar.";
     return;
    }
-   status.textContent=codes.length?"Confirma si la persona ya tiene uno de estos códigos. Puede haber homónimos.":"Sin coincidencias exactas. Si conoces el código, escríbelo.";
-   for(const candidate of codes){
-    const select=node("button",candidate,"btn secondary");select.type="button";select.onclick=()=>choose(candidate);matches.append(select);
-   }
-   if(forIssue){
-    const different=node("button","Es una persona distinta","btn secondary");different.type="button";
-    different.onclick=()=>{
-     if(!editable()||name().trim()!==term)return;
-     beforeIssue=code;choose("new_distinct");status.textContent="Se generará un código nuevo al guardar.";
-    };
-    matches.append(different);
-   }
+   offerChoices(codes,term,forIssue);
   }catch{if(editable()&&version===search)status.textContent="No se pudo buscar el código."}
   finally{if(version===search)find.disabled=issue.disabled=!editable()}
  }
@@ -56,6 +77,7 @@ function participantIdentityControl({project,name,initial="",editable,changed,po
  };
  find.onclick=()=>searchCodes(false);
  actions.append(find,issue);box.append(input,actions,status,matches);show();
+ if(initialMatches.length&&!code)offerChoices(initialMatches,name().trim(),true,true);
  return box;
 }
 

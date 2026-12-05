@@ -330,7 +330,7 @@ function hhBounded(promise,ms,signal,label){
 function nominalListCapture(project,reach,alive){
  const box=node("section",null,"card"),status=node("p",null,"status"),aiStatus=node("p",null,"section-caption"),summary=node("p","0 participantes","reach-total"),table=node("div",null,"chart-scroll"),confirmation=node("label",null,"check"),confirmed=node("input"),add=node("button","Añadir participante","btn secondary"),clear=node("button","Limpiar lista","btn secondary"),camera=node("input"),gallery=node("input"),preview=node("img",null,"evidence-preview"),generate=node("button","Procesar lista con IA","btn"),cancel=node("button","Cancelar lectura","btn secondary");
  const actions=node("div",null,"actions"),validate=node("button","Aprobar lista y actualizar desagregados","btn green"),unlock=node("button","Editar lista validada","btn secondary"),filter=node("button","Solo por revisar","btn secondary"),rotate=node("button","Rotar 90°","btn secondary"),validationActions=node("div",null,"actions");
- let rows=[],file=null,url="",busy=false,epoch=0,controller=null,availability="checking",modelOptions=null,probeId=0,active=true,validated=false,onlyReview=false,rotation=0;
+ let rows=[],file=null,url="",busy=false,epoch=0,controller=null,availability="checking",modelOptions=null,probeId=0,active=true,validated=false,onlyReview=false,rotation=0,checkingIdentities=false;
  summary.setAttribute("aria-live","polite");status.setAttribute("role","status");aiStatus.setAttribute("role","status");
  for(const e of [camera,gallery]){e.type="file";e.accept="image/jpeg,image/png,image/webp";e.hidden=true}camera.setAttribute("capture","environment");
  preview.hidden=true;preview.alt="Vista previa local de la lista";
@@ -339,17 +339,17 @@ function nominalListCapture(project,reach,alive){
  function pick(label,input){const b=node("button",label,"btn secondary");b.type="button";b.onclick=()=>input.click();return b}
  const take=pick("Tomar fotografía",camera),attach=pick("Adjuntar fotografía",gallery);
  actions.append(add,take,attach,rotate,generate,cancel,filter,clear);validationActions.append(validate,unlock);
- box.append(node("h2","2. Registro de participantes"),node("p","Añade participantes manualmente o lee una fotografía con IA local cuando el equipo sea compatible. Puedes añadir varias páginas a la misma lista. Revisa los datos y confirma el código de cada beneficiario. Si la identidad queda pendiente, la fila solo cuenta como asistencia. La foto se procesa en el dispositivo.","section-caption"),actions,camera,gallery,aiStatus,preview,table,summary,confirmation,validationActions,status);
+ box.append(node("h2","2. Registro de participantes"),node("p","Añade participantes manualmente o lee una fotografía con IA local cuando el equipo sea compatible. Puedes añadir varias páginas a la misma lista. Al aprobar, HumanHub buscará coincidencias por nombre. Si no hay coincidencia y la edad está informada, se generará un código al guardar. Las filas pendientes solo cuentan como asistencias. La foto se procesa en el dispositivo.","section-caption"),actions,camera,gallery,aiStatus,preview,table,summary,confirmation,validationActions,status);
  function sync(){
-  const locked=busy||validated;
+  const locked=busy||checkingIdentities||validated;
   for(const e of [take,attach,add])e.disabled=locked||rows.length>=100;
-  clear.disabled=busy||(!rows.length&&!url&&!file);generate.disabled=locked||!file;rotate.hidden=!file;rotate.disabled=locked;cancel.hidden=!busy;cancel.disabled=!busy;
+  clear.disabled=busy||checkingIdentities||(!rows.length&&!url&&!file);generate.disabled=locked||!file;rotate.hidden=!file;rotate.disabled=locked;cancel.hidden=!busy;cancel.disabled=!busy;
   for(const el of table.querySelectorAll("input,select,button"))el.disabled=locked;
-  confirmed.disabled=locked||!rows.length;validate.hidden=validated;validate.disabled=busy||!rows.length||!confirmed.checked;unlock.hidden=!validated;unlock.disabled=busy;
-  filter.hidden=!rows.length||validated;filter.textContent=onlyReview?"Mostrar todas ("+rows.length+")":"Solo por revisar ("+rows.filter(needsReview).length+")";
+  confirmed.disabled=locked||!rows.length;validate.hidden=validated;validate.disabled=checkingIdentities||busy||!rows.length||!confirmed.checked;unlock.hidden=!validated;unlock.disabled=busy;
+  filter.disabled=checkingIdentities;filter.hidden=!rows.length||validated;filter.textContent=onlyReview?"Mostrar todas ("+rows.length+")":"Solo por revisar ("+rows.filter(needsReview).length+")";
  }
  function readyRows(){return rows.filter(r=>r.name.trim())}
- function needsReview(r){return !r.name.trim()||!Number.isInteger(r.age)||r.age<0||r.age>120||r.sex==="unknown"||r.aiReview}
+ function needsReview(r){return !r.name.trim()||!Number.isInteger(r.age)||r.age<0||r.age>120||r.sex==="unknown"||r.aiReview||(r.identityMatches?.length&&!r.participantCode&&!r.identityDeferred)}
  function updateSummary(){
   const ready=readyRows(),ages=ready.filter(r=>Number.isInteger(r.age)&&r.age>=0&&r.age<=120).length;
   summary.textContent=ready.length+" participantes · "+ready.filter(r=>!r.participantCode).length+" sin vínculo · "+(ready.length-ages)+" sin edad · "+ready.filter(r=>r.sex==="unknown").length+" sin sexo · "+rows.filter(needsReview).length+" por revisar"+(validated?" · Lista validada":rows.length?" · Pendiente de validación":"");
@@ -357,15 +357,62 @@ function nominalListCapture(project,reach,alive){
   sync()
  }
  function recalc(){validated=false;confirmed.checked=false;reach.fill([],rows.length>0);updateSummary()}
- function validateRows(){
+ function validateRows(checkDuplicates=true){
   if(rows.some(r=>!r.name.trim()||r.name.length>120||(r.age!==null&&(!Number.isInteger(r.age)||r.age<0||r.age>120)))||!confirmed.checked)throw Error("Completa los nombres, corrige las edades y confirma la revisión y autorización.");
   if(rows.some(r=>r.participantCode&&!HH_NEW_PARTICIPANT_CODES.has(r.participantCode)&&!HH_PARTICIPANT_CODE.test(r.participantCode)))throw Error("Comprueba el formato de los códigos de beneficiario.");
   if(rows.some(r=>HH_NEW_PARTICIPANT_CODES.has(r.participantCode)&&r.age==null))throw Error("Para generar un código nuevo se requiere la edad. También puedes reutilizar un código existente o dejar el vínculo pendiente.");
+  if(!checkDuplicates)return;
   const keys=rows.map(r=>r.participantCode&&!HH_NEW_PARTICIPANT_CODES.has(r.participantCode)?"code:"+r.participantCode:r.name.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/\s+/g," ").trim()+"|"+r.age);
   if(new Set(keys).size!==keys.length)throw Error("Posibles duplicados de código o de nombre y edad. Verifica una fila por persona y usa códigos distintos para los homónimos.");
  }
- validate.onclick=()=>{if(busy||!rows.length)return;try{validateRows();validated=true;onlyReview=false;reach.fill(rows,true);render();status.textContent="Lista validada. Desagregados actualizados. Guarda el reporte para registrar los datos en Supabase."}catch(e){status.textContent=e.message}};
- unlock.onclick=()=>{if(busy)return;recalc();render();status.textContent="Edición reactivada. Valida nuevamente cuando termines."};
+ validate.onclick=async()=>{
+  if(busy||checkingIdentities||!rows.length)return;
+  try{validateRows(false)}catch(e){status.textContent=e.message;return}
+  const unresolved=row=>!row.participantCode&&!row.identityDeferred;
+  const queries=new Map();
+  for(const row of rows.filter(row=>unresolved(row)&&!row.identityMatches?.length&&row.name.trim().length>=3)){
+   queries.set(normalizedIdentityName(row.name),row.name.trim());
+  }
+  const id=++epoch;
+  checkingIdentities=true;sync();status.textContent="Buscando coincidencias en el padrón…";
+  const current=()=>alive()&&active&&id===epoch;
+  try{
+   const names=[...queries],matches=new Map();
+   for(let i=0;i<names.length;i+=8){
+    const results=await Promise.all(names.slice(i,i+8).map(async ([key,term])=>[key,await lookupParticipantCodes(project,term)]));
+    if(!current())return;
+    for(const [key,codes] of results)matches.set(key,codes);
+   }
+   for(const row of rows.filter(unresolved)){
+    const candidates=matches.get(normalizedIdentityName(row.name));
+    if(candidates?.length)row.identityMatches=candidates;
+    else if(candidates&&row.age!=null){row.participantCode="new";row.autoIdentity=true}
+   }
+   const pending=rows.filter(row=>unresolved(row)&&row.identityMatches?.length);
+   onlyReview=false;
+   if(pending.length){
+    status.textContent=pending.length===1?"Hay una coincidencia de nombre. Decide si reutilizas el código o registras a una persona nueva.":
+     "Hay "+pending.length+" filas con coincidencias de nombre. Revisa cada una antes de aprobar.";
+   }else{
+    validateRows();validated=true;reach.fill(rows,true);
+    status.textContent="Lista aprobada. Los códigos nuevos se generarán al guardar el reporte.";
+   }
+   render();
+  }catch(e){
+   if(current()){
+    render();
+    status.textContent=e.message.startsWith("Posibles duplicados")?e.message:
+     "No se pudo verificar la lista en el padrón. Intenta de nuevo o verifica los códigos manualmente.";
+   }
+  }finally{if(current()){checkingIdentities=false;sync()}}
+ };
+ unlock.onclick=()=>{
+  if(busy||checkingIdentities)return;
+  for(const row of rows){
+   if(row.autoIdentity){row.participantCode="";row.autoIdentity=false}
+  }
+  recalc();render();status.textContent="Edición reactivada. Aprueba nuevamente cuando termines.";
+ };
  confirmed.onchange=sync;
  filter.onclick=()=>{onlyReview=!onlyReview;render()};
  function render(){
@@ -380,17 +427,27 @@ function nominalListCapture(project,reach,alive){
    for(const [value,label] of [["unknown","S/I"],["female","F"],["male","M"]]){const o=node("option",label);o.value=value;sex.append(o)}sex.value=r.sex;sex.setAttribute("aria-label","Sexo, fila "+(i+1));
    const updateFlag=()=>{flag.textContent=!r.name.trim()?"Falta nombre":!Number.isInteger(r.age)||r.age<0||r.age>120?"Revisar edad":r.sex==="unknown"?"Sexo sin informar":r.aiReview?"Cotejar con la foto":"Correcto"};
    function edit(){if(busy||validated)return;r.name=name.value;r.age=age.value===""?null:Number(age.value);r.sex=sex.value;updateFlag();recalc()}
-   name.oninput=age.oninput=edit;sex.onchange=edit;remove.type="button";remove.setAttribute("aria-label","Quitar fila "+(i+1));remove.onclick=()=>{if(busy||validated)return;rows.splice(i,1);recalc();render()};
+   name.oninput=age.oninput=edit;sex.onchange=edit;
+   const originalName=normalizedIdentityName(r.name);
+   name.onchange=()=>{
+    if(normalizedIdentityName(name.value)===originalName)return;
+    Object.assign(r,{participantCode:"",identityMatches:[],identityDeferred:false,autoIdentity:false});
+    recalc();render();
+   };
+   age.onchange=()=>{
+    if(r.age===null&&r.autoIdentity){r.participantCode="";r.autoIdentity=false;recalc();render()}
+   };remove.type="button";remove.setAttribute("aria-label","Quitar fila "+(i+1));remove.onclick=()=>{if(busy||validated)return;rows.splice(i,1);recalc();render()};
    const identity=participantIdentityControl({project,name:()=>name.value,initial:r.participantCode,position:i+1,
-    editable:()=>alive()&&active&&!busy&&!validated&&identity.isConnected,
-    changed:code=>{r.participantCode=code;recalc()}});
+    initialMatches:r.identityDeferred?[]:r.identityMatches,
+    editable:()=>alive()&&active&&!busy&&!checkingIdentities&&!validated&&identity.isConnected,
+    changed:(code,deferred)=>{r.participantCode=code;r.identityDeferred=deferred;r.autoIdentity=false;recalc()}});
    for(const e of [node("span",String(i+1)),name,age,sex,identity]){const td=node("td");td.append(e);tr.append(td)}updateFlag();const last=node("td");last.append(remove);tr.append(flag,last);body.append(tr);
   }
   t.append(head,body);table.append(t);updateSummary()
  }
  function dropPhoto(){if(url)URL.revokeObjectURL(url);url="";file=null;rotation=0;preview.removeAttribute("src");preview.hidden=true;camera.value=gallery.value=""}
- function reset(){epoch++;controller?.abort();controller=null;busy=false;const had=rows.length>0;rows=[];validated=false;onlyReview=false;dropPhoto();status.textContent="";confirmed.checked=false;if(had)reach.fill([],false);render()}
- function selectPhoto(f){camera.value=gallery.value="";if(!f||busy||validated||!active)return;if(!["image/jpeg","image/png","image/webp"].includes(f.type)||f.size>10*1024*1024){status.textContent="Selecciona JPEG, PNG o WebP de hasta 10 MB.";return}dropPhoto();file=f;url=URL.createObjectURL(f);preview.src=url;preview.hidden=false;status.textContent="Fotografía seleccionada. Puedes rotarla antes de leerla.";sync();checkModel()}
+ function reset(){epoch++;controller?.abort();controller=null;busy=false;checkingIdentities=false;const had=rows.length>0;rows=[];validated=false;onlyReview=false;dropPhoto();status.textContent="";confirmed.checked=false;if(had)reach.fill([],false);render()}
+ function selectPhoto(f){camera.value=gallery.value="";if(!f||busy||checkingIdentities||validated||!active)return;if(!["image/jpeg","image/png","image/webp"].includes(f.type)||f.size>10*1024*1024){status.textContent="Selecciona JPEG, PNG o WebP de hasta 10 MB.";return}dropPhoto();file=f;url=URL.createObjectURL(f);preview.src=url;preview.hidden=false;status.textContent="Fotografía seleccionada. Puedes rotarla antes de leerla.";sync();checkModel()}
  camera.onchange=()=>selectPhoto(camera.files?.[0]);gallery.onchange=()=>selectPhoto(gallery.files?.[0]);
  rotate.onclick=async()=>{if(!file||busy||validated)return;const id=++epoch,turn=(rotation+90)%360;busy=true;sync();status.textContent="Girando fotografía…";try{const blob=await hhBounded(hhPreparePhoto(file,turn),15000,null,"Preparación agotada");if(!alive()||!active||id!==epoch)return;const next=URL.createObjectURL(blob);if(url)URL.revokeObjectURL(url);url=next;preview.src=url;rotation=turn;status.textContent="Fotografía girada."}catch{if(alive()&&id===epoch)status.textContent="No se pudo girar la foto. Se conserva la imagen anterior."}finally{if(id===epoch){busy=false;sync()}}};
  function explainModel(){
@@ -410,7 +467,7 @@ function nominalListCapture(project,reach,alive){
  clear.onclick=()=>{if(!busy&&(rows.length||file||url)&&confirm("¿Limpiar lista y fotografía seleccionada?"))reset()};
  cancel.onclick=()=>{controller?.abort();status.textContent="Cancelando lectura…"};
  generate.onclick=async()=>{
-  if(busy||validated||!file||!active)return;
+  if(busy||checkingIdentities||validated||!file||!active)return;
   if(!confirm(rows.length?"La IA añadirá las filas al listado actual. Verifica posibles duplicidades. ¿Continuar?":"La lista sustituirá los valores del cuadro de edad y sexo. ¿Continuar?"))return;
   const selected=file,id=++epoch;controller=new AbortController();const signal=controller.signal;busy=true;confirmed.checked=false;sync();status.textContent="Preparando IA local…";let session,stage="Comprobación";
   try{
@@ -470,9 +527,9 @@ function nominalListCapture(project,reach,alive){
   }catch(e){if(alive()&&active&&id===epoch){const reasons={NotSupportedError:"La configuración visual de Chrome no está disponible.",NotAllowedError:"Chrome no autorizó activar el modelo. Pulsa Procesar lista otra vez o revisa los permisos del navegador.",QuotaExceededError:"La imagen o la lista supera el contexto del modelo. Intenta una fotografía de menos filas.",InvalidStateError:"El modelo aún no está listo. Intenta nuevamente.",NetworkError:"No se pudo descargar el modelo. Comprueba la conexión.",SyntaxError:"El modelo no devolvió una tabla válida. Intenta con una imagen más nítida.",SecurityError:"Chrome bloqueó la ejecución local.",TimeoutError:"El modelo no respondió dentro del tiempo permitido."};status.textContent=signal.aborted?"Lectura cancelada.":stage+": "+(e instanceof LocalVisionFormatError?e.message+" Intenta una foto más nítida o con menos filas.":e instanceof RangeError&&stage==="Validación de respuesta"?e.message:reasons[e.name]||"No se pudo completar esta etapa.")+" La tabla anterior se conserva."}}
   finally{if(id===epoch)controller?.abort();try{session?.destroy()}catch{}if(id===epoch){busy=false;controller=null;sync();if(alive()&&active)checkModel()}}
  };
- function getRows(){if(busy)throw Error("Finaliza o cancela la lectura con IA.");if(!rows.length)return null;if(!validated)throw Error("Valida la lista antes de guardar el reporte.");validateRows();reach.fill(rows,true);const methods=new Set(rows.map(r=>r.source));return {rows:rows.map(r=>({full_name:r.name.trim(),age:r.age,sex:r.sex,participant_code:r.participantCode||null})),method:methods.size>1?"mixed":methods.has("ai_local")?"ai_local":"manual"}}
+ function getRows(){if(checkingIdentities)throw Error("Espera la verificación de los códigos de beneficiario.");if(busy)throw Error("Finaliza o cancela la lectura con IA.");if(!rows.length)return null;if(!validated)throw Error("Valida la lista antes de guardar el reporte.");validateRows();reach.fill(rows,true);const methods=new Set(rows.map(r=>r.source));return {rows:rows.map(r=>({full_name:r.name.trim(),age:r.age,sex:r.sex,participant_code:r.participantCode||null})),method:methods.size>1?"mixed":methods.has("ai_local")?"ai_local":"manual"}}
  render();sync();checkModel();
- return {box,clear:reset,getRows,scopeChanged(){if(rows.length){recalc();render();status.textContent="Cambió el proyecto, fecha o sesión. Valida la lista nuevamente."}},dispose(){active=false;reset()}};
+ return {box,clear:reset,getRows,scopeChanged(){if(checkingIdentities){epoch++;checkingIdentities=false}if(rows.length){recalc();render();status.textContent="Cambió el proyecto, fecha o sesión. Valida la lista nuevamente."}},dispose(){active=false;reset()}};
 }
 function fieldEvidence(alive){
  const box=node("section",null,"card");
