@@ -448,6 +448,128 @@ function fieldNarrative(activity,fields,alive){
  };
  return {box,clear};
 }
+const progressStates={validated:"Validado",review:"En revisión",returned:"Devuelto"};
+const progressOrder=["validated","review","returned"];
+const progressCount=new Intl.NumberFormat("es-VE");
+const progressValue=value=>value==null?"—":progressCount.format(value);
+
+function progressBuckets(rows){
+ const buckets=new Map();
+ for(const row of rows){
+  const key=JSON.stringify([row.phase,row.program_code,row.activity_key,activityCode(row),row.state]);
+  const bucket=buckets.get(key)??{
+   ...row,reports:0,reports_with_reach:0,attendances:null,school_kits:null,menstrual_kits:null
+  };
+  bucket.reports+=Number(row.reports);
+  bucket.reports_with_reach+=Number(row.reports_with_reach);
+  for(const unit of ["attendances","school_kits","menstrual_kits"]){
+   if(row[unit]!=null)bucket[unit]=(bucket[unit]??0)+Number(row[unit]);
+  }
+  buckets.set(key,bucket);
+ }
+ return [...buckets.values()].sort((a,b)=>activityCode(a).localeCompare(activityCode(b),"es",{numeric:true})||
+  a.activity_key.localeCompare(b.activity_key)||phaseShort(a.phase).localeCompare(phaseShort(b.phase),"es")||
+  progressOrder.indexOf(a.state)-progressOrder.indexOf(b.state));
+}
+
+function professionalProgress(person,rows){
+ const card=node("details",null,"handoff");
+ const counts={validated:0,review:0,returned:0};
+ for(const row of rows)counts[row.state]+=row.reports;
+ const totals=counts.validated+counts.review+counts.returned;
+ const summary=node("summary");
+ summary.append(node("span",person.name,"staff-progress-name"),node("span",
+  totals?[`Validados ${progressValue(counts.validated)}`,`En revisión ${progressValue(counts.review)}`,`Devueltos ${progressValue(counts.returned)}`].join(" · "):
+  "Sin reportes para los filtros seleccionados","staff-progress-counts"));
+ card.append(summary);
+ if(!totals){card.append(node("p","Cuando haya reportes en esta selección, aparecerán aquí.","section-caption"));return card}
+ const table=dataTable(
+  ["Actividad","Fuente","Estado","Reportes","Asistencias","Kits escolares","Kits menstruales"],
+  rows.map(row=>[
+   activityCode(row)+" · "+activityLabel(row),phaseShort(row.phase),progressStates[row.state],progressValue(row.reports),
+   progressValue(row.attendances),progressValue(row.school_kits),progressValue(row.menstrual_kits)
+  ])
+ );
+ table.classList.add("staff-progress-table");
+ card.append(table);
+ if(rows.some(row=>row.state!=="returned"&&row.reports_with_reach<row.reports)){
+  card.append(node("p","Algunos reportes todavía carecen de desagregados. Las cifras reflejan los datos disponibles.","section-caption"));
+ }
+ const unitsByActivity={
+  "PS-GRUPAL":"ps_sessions","PS-INDIVIDUAL":"ps_sessions",HIGIENE:"hygiene",
+  "KIT-ESCOLAR":"school_kits","KIT-MENSTRUAL":"menstrual_kits"
+ };
+ const targets=new Set(rows.map(row=>unitsByActivity[row.activity_key]));
+ const reference=projectCatalog.indicators.filter(indicator=>targets.has(indicator.id)&&indicator.integrated!=null);
+ if(reference.length){
+  const text=reference.map(indicator=>indicator.label+": "+formatTarget(indicator,"integrated")).join(" · ");
+  card.append(node("p","Metas del proyecto relacionadas: "+text,"section-caption"));
+ }
+ return card;
+}
+
+function coordinatorProgress(project,alive){
+ const box=node("section",null,"card no-print staff-progress"),filters=node("div",null,"grid");
+ const from=fieldControl("Desde","date"),to=fieldControl("Hasta","date");
+ from.e.max=to.e.max=to.e.value=dateLocal();
+ from.e.value=to.e.value.slice(0,8)+"01";
+ const phase=fieldControl("Fuente de financiamiento","select",[["","Todas"],...phaseRegistry.map(p=>[p.phase,phaseShort(p.phase)])]);
+ const program=fieldControl("Área de intervención","select",[["","Todas"],["EDU","Educación"],["PROT","Protección"],["WASH","WASH"],["INS","Entrega de insumos"]]);
+ const professional=fieldControl("Profesional","select",[["","Todos"]]);
+ filters.append(from.l,to.l,phase.l,program.l,professional.l);
+ const status=node("p",null,"status"),results=node("div"),button=node("button","Consultar avance","btn");
+ status.setAttribute("role","status");button.type="button";
+ const actions=node("div",null,"actions");actions.append(button);
+ box.append(node("h2","Avance por profesional"),
+  node("p","Seguimiento interno de Coordinación según el usuario que registró cada reporte. Las metas son referencias del proyecto. Las asistencias cuentan participaciones.","section-caption"),
+  filters,actions,status,results);
+ let data=null,queryVersion=0;
+ function render(){
+  const visible=data?.professionals.filter(person=>!professional.e.value||person.user_id===professional.e.value)??[];
+  if(!visible.length){results.replaceChildren(node("p","Sin profesionales para mostrar.","empty"));return}
+  const byAuthor=new Map();
+  for(const row of data.activities){
+   const rows=byAuthor.get(row.author_id)??[];
+   rows.push(row);byAuthor.set(row.author_id,rows);
+  }
+  results.replaceChildren(...visible.map(person=>professionalProgress(person,progressBuckets(byAuthor.get(person.user_id)??[]))));
+  if(visible.length===1)results.firstElementChild.open=true;
+ }
+ async function load(){
+  const version=++queryVersion;
+  data=null;results.replaceChildren();professional.e.disabled=true;
+  if(!from.e.value||!to.e.value||from.e.value>to.e.value||to.e.value>dateLocal()){
+   button.disabled=false;status.textContent="Selecciona un período válido.";return;
+  }
+  const args={p_project:project,p_from:from.e.value,p_to:to.e.value,p_phase:phase.e.value||null,p_program:program.e.value||null};
+  button.disabled=true;status.textContent="Consultando avance…";
+  try{
+   const response=await rpc("hh_coordinator_staff_progress",args);
+   if(!alive()||version!==queryVersion)return;
+   if(!Array.isArray(response?.professionals)||!Array.isArray(response?.activities))throw Error("Respuesta de avance inválida");
+   const selected=professional.e.value;
+   professional.e.replaceChildren();
+   for(const [id,name] of [["","Todos"],...response.professionals.map(person=>[person.user_id,person.name])]){
+    const option=node("option",name);option.value=id;professional.e.append(option);
+   }
+   if(response.professionals.some(person=>person.user_id===selected))professional.e.value=selected;
+   professional.e.disabled=false;data=response;status.textContent="";render();
+  }catch{
+   if(alive()&&version===queryVersion)status.textContent="No se pudo consultar el avance por profesional.";
+  }finally{
+   if(alive()&&version===queryVersion)button.disabled=false;
+  }
+ }
+ professional.e.onchange=render;button.onclick=load;
+ for(const {e} of [from,to,phase,program]){
+  e.addEventListener("change",()=>{
+   queryVersion++;data=null;button.disabled=false;professional.e.disabled=true;
+   results.replaceChildren();status.textContent="Consulta el avance para aplicar los filtros.";
+  });
+ }
+ return {box,load};
+}
+
 async function openPilot(project,mode){
  const epoch=authEpoch,pe=++panelEpoch,panel=$("pilot-panel");closeActiveModule();if(!accessToken)return;
  const alive=()=>epoch===authEpoch&&pe===panelEpoch&&!!accessToken;
@@ -462,7 +584,7 @@ async function openPilot(project,mode){
   panel.replaceChildren(section);
   const shortcuts=node("div",null,"actions no-print"),jump=node("button",mode==="field"?"Ver mis reportes y descargar":"Ir a generar informe","btn");jump.type="button";shortcuts.append(jump);section.append(shortcuts);
   jump.onclick=()=>{const target=mode==="field"?output:section.querySelector(".hh-consolidated");if(target)target.scrollIntoView({behavior:"smooth",block:"start"})};
-  let reportFilter=null;
+  let reportFilter=null,staffProgress=null;
   async function listReports(){
    const all=await rpc("hh_pilot_reports",{p_project:project}),details=await rpc("hh_report_reach",{p_project:project});if(!alive())return;const reachById=new Map(details.map(x=>[x.report_id,x]));
    const data=reportFilter?all.filter(r=>(!reportFilter.from.e.value||r.day>=reportFilter.from.e.value)&&(!reportFilter.to.e.value||r.day<=reportFilter.to.e.value)&&(!reportFilter.phase.e.value||r.phase===reportFilter.phase.e.value)&&(!reportFilter.program.e.value||r.program_code===reportFilter.program.e.value)&&(!reportFilter.state.e.value||r.state===reportFilter.state.e.value)):all;
@@ -477,7 +599,7 @@ async function openPilot(project,mode){
      const note=fieldControl("Observaciones de coordinación","textarea");ctl.append(note.l);
      for(const [decision,label] of [["validated","Validar"],["returned","Devolver"]]){
       const b=node("button",label,decision==="validated"?"btn green":"btn secondary");b.type="button";
-      b.onclick=async()=>{if(decision==="returned"&&!note.e.value.trim()){status.textContent="Indica el motivo de devolución.";return}if(!confirm("¿Confirmar "+label.toLowerCase()+" este reporte?"))return;b.disabled=true;try{await rpc("hh_pilot_review",{p_project:project,p_report:r.report_id,p_decision:decision,p_note:note.e.value});if(alive()){status.textContent="Revisión registrada en Supabase.";await listReports()}}catch{if(alive()){status.textContent="No fue posible registrar la revisión.";b.disabled=false}}};
+      b.onclick=async()=>{if(decision==="returned"&&!note.e.value.trim()){status.textContent="Indica el motivo de devolución.";return}if(!confirm("¿Confirmar "+label.toLowerCase()+" este reporte?"))return;b.disabled=true;try{await rpc("hh_pilot_review",{p_project:project,p_report:r.report_id,p_decision:decision,p_note:note.e.value});if(alive()){status.textContent="Revisión registrada en Supabase.";await Promise.all([listReports(),staffProgress?.load()])}}catch{if(alive()){status.textContent="No fue posible registrar la revisión.";b.disabled=false}}};
       ctl.append(b);
      }
     }else ctl.textContent=r.own_report?"Reporte propio":"Sin acción disponible";
@@ -512,6 +634,13 @@ async function openPilot(project,mode){
    form.onsubmit=async e=>{e.preventDefault();if(!alive()||!check.checked)return;const o=opts[Number(activity.e.value)];if(!phase.e.value||activity.e.value===""||!o||o.phase!==phase.e.value){status.textContent="Selecciona la fuente y la actividad.";return}let photos,reach,nominal,content;try{nominal=capture.getRows();reach=reachForm.get();photos=evidence.get();content=currentContent(o,reach)}catch(err){status.textContent=err.message;return}button.disabled=true;try{await rpc(nominal?"hh_submit_nominal_activity":"hh_submit_activity",{p_project:project,p_space:o.space_id,p_day:day.e.value,p_shift:shift.e.value,p_slot:Number(slot.e.value),p_phase:o.phase,p_program:o.program_code,p_activity:o.activity_key,p_logical:o.logical_code,p_strategy:strategy.e.value,p_outcome:outcome.e.value,p_challenges:challenges.e.value,p_photos:photos,p_age_sex:reach.age_sex,p_vulnerabilities:reach.vulnerabilities,p_supplies:reach.supplies,p_other:other.e.value,...(nominal?{p_rows:nominal.rows,p_method:nominal.method,p_authorized:true}:{})});if(alive()){lastSubmitted={subtitle:projectPhase(o.phase),content,photos};recentPdf.disabled=false;exportStatus.textContent=nominal?"Reporte enviado con la lista aprobada. Puedes descargar su PDF aquí.":"Reporte enviado. Puedes descargar su PDF aquí.";capture.clear();reachForm.clear();evidence.clear();narrative.clear();other.e.value="";strategy.e.value=outcome.e.value=challenges.e.value="";check.checked=false;status.textContent="Reporte guardado y enviado a coordinación.";await listReports()}}catch{if(alive())status.textContent="No se pudo guardar. Revisa la cantidad de insumos, los desagregados, la descripción de otra actividad y el turno/número de sesión."}finally{if(alive())button.disabled=false}};
    section.append(form,status,output);await listReports();
   }else if(mode==="coord"){
+   if(["coordinator","manager"].includes(member.member_role)){
+    staffProgress=coordinatorProgress(project,alive);
+    const seeProgress=node("button","Ver avance por profesional","btn secondary");
+    seeProgress.type="button";
+    seeProgress.onclick=()=>staffProgress.box.scrollIntoView({behavior:"smooth",block:"start"});
+    shortcuts.prepend(seeProgress);section.append(staffProgress.box);void staffProgress.load();
+   }
    const filterBox=node("section",null,"card"),grid=node("div",null,"grid");
    const from=fieldControl("Desde","date"),to=fieldControl("Hasta","date"),phase=fieldControl("Fuente de financiamiento","select",[["","Todos"],...phaseRegistry.map(p=>[p.phase,phaseShort(p.phase)])]),program=fieldControl("Área de intervención","select",[["","Todas"],["EDU","Educación"],["PROT","Protección"],["WASH","WASH"],["INS","Entrega de insumos"]]),state=fieldControl("Estado","select",[["","Todos"],["review","Pendiente"],["validated","Validado"],["returned","Devuelto"]]);
    reportFilter={from,to,phase,program,state};grid.append(from.l,to.l,phase.l,program.l,state.l);const refresh=node("button","Consultar reportes","btn"),clear=node("button","Restablecer filtros","btn secondary");refresh.type=clear.type="button";

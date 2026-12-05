@@ -28,3 +28,9 @@
 }
 
 .hh-grid-canvas{display:block;width:min(100%,520px);height:auto;margin:12px auto;border:1px solid #ccd9e5;border-radius:8px;touch-action:manipulation;cursor:crosshair}.hh-grid-picker .grid{margin:10px 0}.hh-cell-previews{display:grid;grid-template-columns:2fr 1.3fr .65fr;gap:8px;margin-top:12px}.hh-cell-previews figure{margin:0;min-width:0}.hh-cell-previews img{display:block;width:100%;height:auto;border:1px solid #ccd9e5}.hh-cell-previews figcaption{font-size:11px;color:var(--muted);text-align:center}.hh-grid-picker [hidden]{display:none!important}@media(max-width:600px){.hh-cell-previews{grid-template-columns:1fr}.hh-cell-previews img{max-height:110px;object-fit:contain}.hh-grid-picker .card{padding:9px}}
+
+.staff-progress .handoff summary { overflow-wrap:anywhere; }
+.staff-progress-name { font-size:1rem; }
+.staff-progress-counts { display:block; padding:4px 0 0; color:var(--muted); font-size:.88rem; }
+.staff-progress-table { margin:8px 0; }
+.staff-progress-table td:first-child { min-width:13rem; }
