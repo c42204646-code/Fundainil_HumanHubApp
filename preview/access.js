@@ -14,7 +14,13 @@ async function api(path,method="GET",payload,token=accessToken){
  if(token)headers.Authorization="Bearer "+token;
  if(payload!==undefined)headers["Content-Type"]="application/json";
  const res=await fetch(BASE+path,{method,headers,body:payload===undefined?undefined:JSON.stringify(payload),cache:"no-store",credentials:"omit",referrerPolicy:"no-referrer",redirect:"error"});
- if(!res.ok)throw new Error("HTTP "+res.status);
+ if(!res.ok){
+  const details=await res.json().catch(()=>null);
+  const error=new Error("HTTP "+res.status);
+  error.status=res.status;error.code=details?.code;
+  error.reason=typeof details?.message==="string"?details.message:"";
+  throw error;
+ }
  return res.status===204?null:await res.json();
 }
 function reset(text){
@@ -330,6 +336,7 @@ function hhBounded(promise,ms,signal,label){
 function nominalListCapture(project,reach,alive){
  const box=node("section",null,"card"),status=node("p",null,"status"),aiStatus=node("p",null,"section-caption"),summary=node("p","0 participantes","reach-total"),table=node("div",null,"chart-scroll"),confirmation=node("label",null,"check"),confirmed=node("input"),add=node("button","Añadir participante","btn secondary"),clear=node("button","Limpiar lista","btn secondary"),camera=node("input"),gallery=node("input"),preview=node("img",null,"evidence-preview"),generate=node("button","Procesar lista con IA","btn"),cancel=node("button","Cancelar lectura","btn secondary");
  const actions=node("div",null,"actions"),validate=node("button","Aprobar lista y actualizar desagregados","btn green"),unlock=node("button","Editar lista validada","btn secondary"),filter=node("button","Solo por revisar","btn secondary"),rotate=node("button","Rotar 90°","btn secondary"),validationActions=node("div",null,"actions");
+ const submit=node("button","Guardar reporte y ver códigos","btn green");submit.type="submit";
  let rows=[],file=null,url="",busy=false,epoch=0,controller=null,availability="checking",modelOptions=null,probeId=0,active=true,validated=false,onlyReview=false,rotation=0,checkingIdentities=false;
  summary.setAttribute("aria-live","polite");status.setAttribute("role","status");aiStatus.setAttribute("role","status");
  for(const e of [camera,gallery]){e.type="file";e.accept="image/jpeg,image/png,image/webp";e.hidden=true}camera.setAttribute("capture","environment");
@@ -338,7 +345,7 @@ function nominalListCapture(project,reach,alive){
  for(const b of [add,clear,generate,cancel,validate,unlock,filter,rotate])b.type="button";
  function pick(label,input){const b=node("button",label,"btn secondary");b.type="button";b.onclick=()=>input.click();return b}
  const take=pick("Tomar fotografía",camera),attach=pick("Adjuntar fotografía",gallery);
- actions.append(add,take,attach,rotate,generate,cancel,filter,clear);validationActions.append(validate,unlock);
+ actions.append(add,take,attach,rotate,generate,cancel,filter,clear);validationActions.append(validate,unlock,submit);
  box.append(node("h2","2. Registro de participantes"),node("p","Añade participantes manualmente o lee una fotografía con IA local cuando el equipo sea compatible. Puedes añadir varias páginas a la misma lista. Al aprobar, HumanHub buscará coincidencias por nombre. Si no hay coincidencia y la edad está informada, se generará un código al guardar. Las filas pendientes solo cuentan como asistencias. La foto se procesa en el dispositivo.","section-caption"),actions,camera,gallery,aiStatus,preview,table,summary,confirmation,validationActions,status);
  function sync(){
   const locked=busy||checkingIdentities||validated;
@@ -346,6 +353,7 @@ function nominalListCapture(project,reach,alive){
   clear.disabled=busy||checkingIdentities||(!rows.length&&!url&&!file);generate.disabled=locked||!file;rotate.hidden=!file;rotate.disabled=locked;cancel.hidden=!busy;cancel.disabled=!busy;
   for(const el of table.querySelectorAll("input,select,button"))el.disabled=locked;
   confirmed.disabled=locked||!rows.length;validate.hidden=validated;validate.disabled=checkingIdentities||busy||!rows.length||!confirmed.checked;unlock.hidden=!validated;unlock.disabled=busy;
+  submit.hidden=!validated;
   filter.disabled=checkingIdentities;filter.hidden=!rows.length||validated;filter.textContent=onlyReview?"Mostrar todas ("+rows.length+")":"Solo por revisar ("+rows.filter(needsReview).length+")";
  }
  function readyRows(){return rows.filter(r=>r.name.trim())}
@@ -395,7 +403,10 @@ function nominalListCapture(project,reach,alive){
      "Hay "+pending.length+" filas con coincidencias de nombre. Revisa cada una antes de aprobar.";
    }else{
     validateRows();validated=true;reach.fill(rows,true);
-    status.textContent="Lista aprobada. Los códigos nuevos se generarán al guardar el reporte.";
+    const newCodes=rows.filter(row=>HH_NEW_PARTICIPANT_CODES.has(row.participantCode)).length;
+    const pendingAges=rows.filter(row=>!row.participantCode&&row.age==null).length;
+    status.textContent="Lista aprobada. "+(newCodes?"Pulsa Guardar reporte y ver códigos para emitir los "+newCodes+" códigos pendientes.":"Guarda el reporte para registrar las asistencias.")+
+     (pendingAges?" Hay "+pendingAges+" filas sin código ni edad. Si deseas emitirles uno, completa la edad antes de guardar.":"");
    }
    render();
   }catch(e){
@@ -529,7 +540,7 @@ function nominalListCapture(project,reach,alive){
  };
  function getRows(){if(checkingIdentities)throw Error("Espera la verificación de los códigos de beneficiario.");if(busy)throw Error("Finaliza o cancela la lectura con IA.");if(!rows.length)return null;if(!validated)throw Error("Valida la lista antes de guardar el reporte.");validateRows();reach.fill(rows,true);const methods=new Set(rows.map(r=>r.source));return {rows:rows.map(r=>({full_name:r.name.trim(),age:r.age,sex:r.sex,participant_code:r.participantCode||null})),method:methods.size>1?"mixed":methods.has("ai_local")?"ai_local":"manual"}}
  render();sync();checkModel();
- return {box,clear:reset,getRows,scopeChanged(){if(checkingIdentities){epoch++;checkingIdentities=false}if(rows.length){recalc();render();status.textContent="Cambió el proyecto, fecha o sesión. Valida la lista nuevamente."}},dispose(){active=false;reset()}};
+ return {box,submit,clear:reset,getRows,showStatus:text=>{status.textContent=text},scopeChanged(){if(checkingIdentities){epoch++;checkingIdentities=false}if(rows.length){recalc();render();status.textContent="Cambió el proyecto, fecha o sesión. Valida la lista nuevamente."}},dispose(){active=false;reset()}};
 }
 function fieldEvidence(alive){
  const box=node("section",null,"card");
@@ -785,15 +796,78 @@ async function openPilot(project,mode){
    const outcome=fieldControl("Resultados observados","textarea"),challenges=fieldControl("Dificultades y limitaciones","textarea");
    const consent=node("label",null,"check"),check=node("input");check.type="checkbox";check.required=true;consent.append(check,document.createTextNode(" Confirmo que este registro de validación ha sido revisado y que la narrativa no contiene datos personales de participantes."));
    grid.append(phase.l,phaseInfo,activity.l,other.l,day.l,shift.l,slot.l,strategy.l,outcome.l,challenges.l);
-   const button=node("button","Enviar reporte a revisión","btn wide");button.type="submit";
+   const button=node("button","Guardar reporte y enviar a revisión","btn wide");button.type="submit";
    const reachForm=reachFields(),capture=nominalListCapture(project,reachForm,alive);const evidence=fieldEvidence(alive),narrative=fieldNarrative(()=>activity.e.value===""?null:opts[Number(activity.e.value)],{estrategia:strategy,resultados:outcome,dificultades:challenges},alive);activeModuleCleanup=()=>{capture.dispose();evidence.clear();narrative.clear()};for(const e of [phase.e,activity.e,day.e,shift.e,slot.e])e.addEventListener("change",capture.scopeChanged);form.append(node("h2","1. Datos de la actividad"),node("p","Espacio de validación · sede territorial pendiente de configuración","section-caption"),grid,narrative.box,capture.box,reachForm.section,evidence.box,consent);
    const exportActions=node("div",null,"actions"),draftPdf=node("button","Generar y descargar borrador PDF","btn secondary"),recentPdf=node("button","Descargar último reporte enviado (PDF)","btn");draftPdf.type=recentPdf.type="button";recentPdf.disabled=true;
-   const exportStatus=node("p",null,"status");exportActions.append(button,draftPdf,recentPdf);form.append(node("h2","5. Guardar y descargar"),exportActions,exportStatus);
-   let lastSubmitted=null;
+   const exportStatus=node("p",null,"status");exportStatus.setAttribute("role","status");
+   const receipt=node("section",null,"card");receipt.hidden=true;
+   exportActions.append(button,draftPdf,recentPdf);form.append(node("h2","5. Guardar y descargar"),exportActions,exportStatus,receipt);
+   let lastSubmitted=null,saving=false;
+   function submitNotice(text){exportStatus.textContent=text;capture.showStatus(text)}
+   const requiredMessages=new Map([[phase.e,"Selecciona la fuente de financiamiento."],
+    [activity.e,"Selecciona la actividad."],[day.e,"Indica la fecha de la actividad."],
+    [slot.e,"Indica un número de sesión entre 1 y 20."],[strategy.e,"Escribe la estrategia de intervención."],
+    [check,"Marca la confirmación final del reporte antes de guardar."]]);
+   form.addEventListener("invalid",event=>{
+    const hint=requiredMessages.get(event.target);
+    if(hint)submitNotice(hint);
+   },true);
+   function showSavedCodes(reportId){
+    const result=node("div"),heading=node("h3","Códigos del reporte guardado");
+    const retry=node("button","Actualizar códigos","btn secondary");retry.type="button";retry.hidden=true;
+    const current=()=>alive()&&result.isConnected;
+    async function loadCodes(){
+     retry.hidden=true;result.textContent="Consultando los códigos de beneficiario…";
+     try{await renderNominalReportList(result,project,{report_id:reportId},true,current)}
+     catch{if(current()){result.textContent="El reporte quedó guardado. No se pudieron mostrar sus códigos.";retry.hidden=false}}
+    }
+    retry.onclick=loadCodes;receipt.hidden=false;receipt.replaceChildren(heading,result,retry);
+    receipt.scrollIntoView({block:"nearest",behavior:"smooth"});
+    return loadCodes();
+   }
    function currentContent(o,reach){const content=node("div");content.append(node("p","Registrado por: "+[profile?.full_name,profile?.job_title,currentLogin].filter(Boolean).join(" · ")),node("p","Actividad: "+o.activity_label+" · "+o.logical_code),node("p","Fecha: "+day.e.value+" · Turno: "+shift.e.value+" · Sesión: "+slot.e.value),node("h3","Estrategia"),node("p",strategy.e.value),node("h3","Resultados observados"),node("p",outcome.e.value||"No informado"),node("h3","Dificultades"),node("p",challenges.e.value||"No informadas"),reportReachDetail({...reach,attendances:Object.values(reach.age_sex).reduce((a,b)=>a+b,0),other_activity:other.e.value}));return content}
    draftPdf.onclick=()=>{try{const o=opts[Number(activity.e.value)];if(activity.e.value===""||!o||o.phase!==phase.e.value)throw Error("Selecciona fuente y actividad antes de descargar.");capture.getRows();const reach=reachForm.get(),photos=evidence.get();savePdfReport("Borrador no enviado",projectPhase(o.phase),currentContent(o,reach),photos);exportStatus.textContent="Borrador generado. Aún no se ha enviado a Coordinación."}catch(e){exportStatus.textContent=e.message||"No se pudo generar el PDF."}};
    recentPdf.onclick=()=>{if(!lastSubmitted)return;try{savePdfReport("Reporte enviado a coordinación",lastSubmitted.subtitle,lastSubmitted.content,lastSubmitted.photos);exportStatus.textContent="PDF del reporte enviado generado."}catch(e){exportStatus.textContent=e.message||"No se pudo descargar el PDF."}};
-   form.onsubmit=async e=>{e.preventDefault();if(!alive()||!check.checked)return;const o=opts[Number(activity.e.value)];if(!phase.e.value||activity.e.value===""||!o||o.phase!==phase.e.value){status.textContent="Selecciona la fuente y la actividad.";return}let photos,reach,nominal,content;try{nominal=capture.getRows();reach=reachForm.get();photos=evidence.get();content=currentContent(o,reach)}catch(err){status.textContent=err.message;return}button.disabled=true;try{await rpc(nominal?"hh_submit_nominal_activity":"hh_submit_activity",{p_project:project,p_space:o.space_id,p_day:day.e.value,p_shift:shift.e.value,p_slot:Number(slot.e.value),p_phase:o.phase,p_program:o.program_code,p_activity:o.activity_key,p_logical:o.logical_code,p_strategy:strategy.e.value,p_outcome:outcome.e.value,p_challenges:challenges.e.value,p_photos:photos,p_age_sex:reach.age_sex,p_vulnerabilities:reach.vulnerabilities,p_supplies:reach.supplies,p_other:other.e.value,...(nominal?{p_rows:nominal.rows,p_method:nominal.method,p_authorized:true}:{})});if(alive()){lastSubmitted={subtitle:projectPhase(o.phase),content,photos};recentPdf.disabled=false;exportStatus.textContent=nominal?"Reporte enviado con la lista aprobada. Puedes descargar su PDF aquí.":"Reporte enviado. Puedes descargar su PDF aquí.";capture.clear();reachForm.clear();evidence.clear();narrative.clear();other.e.value="";strategy.e.value=outcome.e.value=challenges.e.value="";check.checked=false;status.textContent="Reporte guardado y enviado a coordinación.";await listReports()}}catch{if(alive())status.textContent="No se pudo guardar. Revisa si ya existe un código para la persona y comprueba los desagregados, los insumos y el número de sesión."}finally{if(alive())button.disabled=false}};
+   form.onsubmit=async e=>{
+    e.preventDefault();if(!alive()||saving||!check.checked)return;
+    const o=opts[Number(activity.e.value)];
+    if(!phase.e.value||activity.e.value===""||!o||o.phase!==phase.e.value){submitNotice("Selecciona la fuente y la actividad.");return}
+    let photos,reach,nominal,content,reportId;
+    try{nominal=capture.getRows();reach=reachForm.get();photos=evidence.get();content=currentContent(o,reach)}
+    catch(err){submitNotice(err.message);return}
+    saving=button.disabled=capture.submit.disabled=true;
+    submitNotice("Guardando reporte"+(nominal?" y códigos de beneficiario":"")+"…");
+    try{
+     reportId=await rpc(nominal?"hh_submit_nominal_activity":"hh_submit_activity",{
+      p_project:project,p_space:o.space_id,p_day:day.e.value,p_shift:shift.e.value,p_slot:Number(slot.e.value),
+      p_phase:o.phase,p_program:o.program_code,p_activity:o.activity_key,p_logical:o.logical_code,
+      p_strategy:strategy.e.value,p_outcome:outcome.e.value,p_challenges:challenges.e.value,p_photos:photos,
+      p_age_sex:reach.age_sex,p_vulnerabilities:reach.vulnerabilities,p_supplies:reach.supplies,p_other:other.e.value,
+      ...(nominal?{p_rows:nominal.rows,p_method:nominal.method,p_authorized:true}:{})
+     });
+    }catch(err){
+     if(!alive())return;
+     saving=button.disabled=capture.submit.disabled=false;
+     const hint=err.reason==="possible existing participant; check codes"
+      ?"Se registró una coincidencia de nombre. Edita la lista aprobada y vuelve a aprobarla."
+      :err.reason==="participant code not found in project"
+       ?"Hay un código que no pertenece a este proyecto. Corrígelo en la lista."
+       :err.code==="23505"
+        ?"Ya existe una sesión con ese turno y número, o un código se repite en la lista. Revisa estos datos."
+        :err.status===401||err.status===403?"Tu sesión o tus permisos impiden guardar este reporte."
+         :"Revisa los códigos, los desagregados y los insumos. Los datos del borrador se conservan.";
+     submitNotice("No se pudo guardar. "+hint);return;
+    }
+    if(!alive())return;
+    lastSubmitted={subtitle:projectPhase(o.phase),content,photos};recentPdf.disabled=false;
+    capture.clear();reachForm.clear();evidence.clear();narrative.clear();
+    other.e.value="";strategy.e.value=outcome.e.value=challenges.e.value="";check.checked=false;
+    exportStatus.textContent=nominal?"Reporte guardado y enviado a revisión.":"Reporte guardado y enviado a revisión. Puedes descargar su PDF.";
+    status.textContent="";
+    receipt.hidden=true;receipt.replaceChildren();
+    saving=button.disabled=capture.submit.disabled=false;
+    await Promise.allSettled([listReports(),nominal?showSavedCodes(reportId):undefined]);
+   };
    section.append(form,status,output);await listReports();
   }else if(mode==="coord"){
    if(["coordinator","manager"].includes(member.member_role)){

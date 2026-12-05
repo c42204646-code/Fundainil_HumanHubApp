@@ -93,7 +93,7 @@ async function renderNominalReportList(container,project,report,canEdit,alive){
  const message=node("p",null,"status");message.setAttribute("role","status");
  const edit=node("button","Vincular o corregir códigos","btn secondary");edit.type="button";
  function summary(text=""){
-  container.replaceChildren(dataTable(headings,rows(row=>codes.get(row.row_number)??"Pendiente")),
+  container.replaceChildren(dataTable(headings,rows(row=>codes.get(row.row_number)??(row.age==null?"Pendiente · falta edad":"Pendiente"))),
    node("p","Lista de acceso restringido. Los códigos se reutilizan en otras actividades.","section-caption"));
   if(canEdit)container.append(edit);
   message.textContent=text;container.append(message);
