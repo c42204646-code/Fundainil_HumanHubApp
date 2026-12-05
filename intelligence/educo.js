@@ -20,7 +20,7 @@ function rowFields(container,rows,keys){
 function readRows(id){return [...$(id).querySelectorAll("tr")].flatMap(tr=>{const inputs=[...tr.querySelectorAll("input")];if(inputs.every(i=>i.value===""))return [];if(inputs.some(i=>i.value===""))throw Error("Completa todos los campos de la fila "+tr.dataset.key+" o déjala vacía.");return [[tr.dataset.key,Object.fromEntries(inputs.map(i=>[i.name,val(i)]))]]})}
 function total(){try{$("total").textContent="NNA únicos registrados: "+readRows("population").reduce((s,[,r])=>s+r.girls+r.boys+r.other,0)}catch{$("total").textContent="Completa el desglose para calcular el total."}}
 function display(v,kind){return v===null||v===undefined?"N/D":v.toLocaleString("es-VE")+(kind==="rate"?" %":"")}
-function phaseLabel(p){return {original:"VE3501",expansion:"Ampliación",integrated:"Integrado"}[p]||p}
+function phaseLabel(p){return {original:"Fons Català",expansion:"Comité de Emergencias",integrated:"Proyecto consolidado"}[p]||p}
 function panel(id){for(const key of ["dash","record","review"])$(key).hidden=key!==id;if(id==="dash")dashboard().catch(e=>say(e.message));if(id==="review")history().catch(e=>say(e.message))}
 document.querySelectorAll("[data-panel]").forEach(b=>b.addEventListener("click",()=>panel(b.dataset.panel)));
 async function dashboard(){
@@ -35,7 +35,7 @@ async function dashboard(){
  }));
 }
 function setup(){
- $("warning").textContent=catalog.warning;
+ $("warning").textContent=catalog.title+" · "+catalog.warning;
  $("community").replaceChildren(...catalog.communities.map(c=>{const o=make("option",c);o.value=c;return o}));
  const scope=form.elements.scope;
  function scopeChange(){const project=scope.value==="project";$("community").disabled=project;if(project){form.elements.space_code.value="CONSOLIDADO";form.elements.space_code.readOnly=true;form.elements.modality.value="Integrado";}else{form.elements.space_code.readOnly=false;if(form.elements.space_code.value==="CONSOLIDADO")form.elements.space_code.value="";}}
@@ -53,7 +53,7 @@ function setup(){
   if(i.kind==="rate"){grid.append(label("N.º favorable",num("favorable")),label("N.º evaluado",num("evaluated")))}
   else{grid.append(label("Meta del período",num("planned")),label(i.kind==="stock"?"Unidades al cierre del período":"Real del período",num("real")),label(i.kind==="stock"?"Total funcional al corte":"Acumulado depurado",num("accumulated")))}
   const ref=make("input");ref.name="evidence";ref.maxLength=200;
-  d.append(make("summary",i.code+" · "+i.label),make("p",i.evidence+" | Metas: original "+display(i.original,i.kind)+" / ampliación "+display(i.expansion,i.kind)),checkboxLabel,grid,label("Fuente de verificación",ref));$("measures").append(d);
+  d.append(make("summary",i.code+" · "+i.label),make("p",i.evidence+" | Metas: Fons Català "+display(i.original,i.kind)+" / Comité de Emergencias "+display(i.expansion,i.kind)),checkboxLabel,grid,label("Fuente de verificación",ref));$("measures").append(d);
  }
  $("add-activity").addEventListener("click",()=>{const a=make("div");a.className="activity grid";const day=make("input");day.type="date";day.name="day";day.required=true;const ref=make("input");ref.name="evidence";ref.required=true;ref.maxLength=200;
  const p=form.elements.phase.value, codes=p==="integrated"?[...catalog.activities.original,...catalog.activities.expansion]:catalog.activities[p];const del=make("button","Quitar");del.type="button";del.addEventListener("click",()=>a.remove());

@@ -5,7 +5,7 @@ from typing import Literal
 from fastapi import Depends, HTTPException
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from .educo_catalog import CATALOG, AGES, COMMUNITIES, ACTIVITIES
+from .educo_catalog import CATALOG, AGES, COMMUNITIES, ACTIVITIES, PROJECT_TITLE, PROJECT_PERIOD
 
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -172,8 +172,8 @@ def install(app,db,manager,mutation,log,root):
         return FileResponse(root/"intelligence"/"educo.js",media_type="text/javascript")
     @app.get("/api/educo/catalog")
     def catalog(actor=Depends(manager)):
-        return {"indicators":list(CATALOG.values()),"ages":AGES,"communities":COMMUNITIES,"activities":ACTIVITIES,
-                "warning":"Metas de ampliación son propuestas; aprobación contractual no verificada. Plan operativo 25/11–30/12 independiente. No sumar fases o comunidades como personas únicas."}
+        return {"title":PROJECT_TITLE,"period":PROJECT_PERIOD,"indicators":list(CATALOG.values()),"ages":AGES,"communities":COMMUNITIES,"activities":ACTIVITIES,
+                "warning":"Metas de la propuesta consolidada FUNDAINIL–EDUCO. El alcance único requiere registros individualizados depurados."}
     @app.post("/api/educo/forms")
     def save(form:Form,actor=Depends(mutation)):
         fid=str(uuid.uuid4())
@@ -204,7 +204,7 @@ def install(app,db,manager,mutation,log,root):
             log(con,actor,"educo_form_validated",fid)
         return {"id":fid,"state":"validated"}
     @app.get("/api/educo/dashboard")
-    def dashboard(phase:Literal["original","expansion","integrated"]="expansion",actor=Depends(manager)):
+    def dashboard(phase:Literal["original","expansion","integrated"]="integrated",actor=Depends(manager)):
         with db() as con:
             init(con)
             # Use explicit project-wide deduplicated snapshots only. Do not sum communities or phases.
@@ -227,7 +227,7 @@ def install(app,db,manager,mutation,log,root):
             result.append(dict(i,target=target,value=value,measurement=obs))
         return {"phase":phase,"indicators":result,"note":"Último consolidado validado por indicador. Sin consolidado acumulado: no disponible. Los cortes pueden diferir; no se agregan espacios ni fases."}
     @app.get("/api/educo/export.csv")
-    def export(phase:Literal["original","expansion","integrated"]="expansion",actor=Depends(manager)):
+    def export(phase:Literal["original","expansion","integrated"]="integrated",actor=Depends(manager)):
         data=dashboard(phase,actor)
         buf=io.StringIO(); w=csv.writer(buf)
         w.writerow(["Fase","Código","Indicador","Tipo","Meta referencia","Valor validado","Fecha corte","Fuente verificación"])
@@ -256,4 +256,4 @@ def evidence_for_period(con, phase, start, end):
                 "period_value":m["real"],"cumulative_or_rate":value,"favorable":m["favorable"],
                 "evaluated":m["evaluated"],"cutoff":row["end"]}
     if not observed: return None
-    return {"phase":phase,"indicators":list(observed.values()),"note":"Metas de ampliación propuestas; los cortes y períodos de medición pueden diferir. No sumar indicadores de personas ni fases. Los valores nulos son no disponibles. No inferir impacto ni testimonios."}
+    return {"phase":phase,"indicators":list(observed.values()),"note":"Metas de la propuesta consolidada; los cortes y períodos de medición pueden diferir. No sumar indicadores de personas ni fases. Los valores nulos son no disponibles. No inferir impacto ni testimonios."}

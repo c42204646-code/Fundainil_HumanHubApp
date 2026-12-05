@@ -6,17 +6,19 @@ await mkdir(out+"/intelligence",{recursive:true});
 const source=await readFile("server/educo_catalog.py","utf8");
 const block=source.split("ROWS = [")[1]?.split("\n]")[0];
 if(!block) throw new Error("Catalog format changed");
+const literal=name=>JSON.parse(source.match(new RegExp("^"+name+" = (.*)$","m"))[1]);
+const targets=literal("INTEGRATED_TARGETS");
 const indicators=block.split("\n").filter(x=>x.trim().startsWith("(")).map(line=>{
  const row=line.trim().match(/^\((.*)\),$/);
  if(!row)throw new Error("Unexpected catalog row");
  const v=JSON.parse("["+row[1].replace(/"(?:[^"\\]|\\.)*"|\bNone\b/g,x=>x==="None"?"null":x)+"]");
  if(v.length!==8)throw new Error("Incomplete indicator");
  const [id,code,label,kind,original,expansion,operational,evidence]=v;
- return {id,code,label,kind,original,expansion,operational,evidence};
+ return {id,code,label,kind,original,expansion,operational,evidence,integrated:targets[id]??null};
 });
 if(!indicators.length)throw new Error("Empty catalog");
 const list=name=>JSON.parse(source.match(new RegExp("^"+name+" = (\\[.*\\])$","m"))[1]);
-const catalog={indicators,ages:list("AGES"),communities:list("COMMUNITIES"),activities:JSON.parse(source.split("ACTIVITIES = ")[1].trim().replace(/,\s*}/g,"}")),warning:"DEMOSTRACIÓN VISUAL · Metas de referencia; sin registros reales ni resultados de ejecución."};
+const catalog={title:literal("PROJECT_TITLE"),period:literal("PROJECT_PERIOD"),activityDefinitions:literal("ACTIVITY_DEFINITIONS"),indicators,ages:list("AGES"),communities:list("COMMUNITIES"),activities:JSON.parse(source.split("ACTIVITIES = ")[1].trim().replace(/,\s*}/g,"}")),warning:"Metas de la propuesta consolidada FUNDAINIL–EDUCO."};
 await writeFile(out+"/intelligence/sandbox-data.js","window.HH_SANDBOX_CATALOG="+JSON.stringify(catalog)+";\n");
 for(const [src,dst] of [["index.html","intelligence.html"],["educo.html","mera-legacy.html"],["attendance.html","asistencia.html"]]){
  let html=await readFile("intelligence/"+src,"utf8");
@@ -44,6 +46,6 @@ console.log("Static HumanHub preview built: "+indicators.length+" indicators; no
  await copyFile("node_modules/jspdf/dist/jspdf.umd.min.js",vendor+"/jspdf.umd.min.js");
  for(const file of ["index.html","acceso.html"]){
    const html=await readFile(out+"/"+file,"utf8");
-   await writeFile(out+"/"+file,html.replace("</head>",'<script src="/intelligence/vendor/jspdf.umd.min.js" defer></script></head>'));
+   await writeFile(out+"/"+file,html.replace('<script src="/intelligence/access.js" defer></script>','<script src="/intelligence/sandbox-data.js" defer></script><script src="/intelligence/access.js" defer></script>').replace("</head>",'<script src="/intelligence/vendor/jspdf.umd.min.js" defer></script></head>'));
  }
  console.log("Local PDF assets copied.");

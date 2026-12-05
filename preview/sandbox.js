@@ -13,7 +13,7 @@
   if(path==="/api/educo/catalog")return response(c);
   if(path==="/api/educo/dashboard"){
    const phase=u.searchParams.get("phase")||"expansion";
-   return response({phase,indicators:c.indicators.map(i=>({...i,target:i[phase]??null,value:null,measurement:null})),note:"Vista de demostración: no hay avances registrados. Las metas de ampliación son propuestas."});
+   return response({phase,indicators:c.indicators.map(i=>({...i,target:i[phase]??null,value:null,measurement:null})),note:"Vista de demostración: no hay avances registrados. Las metas corresponden a la propuesta consolidada."});
   }
   if(path==="/api/educo/attendance/config")return response({communities:c.communities,services:["Educación","Apoyo psicosocial","Protección","WASH","Orientación familiar","Formación comunitaria","Autocuidado","Otro"],ocr_local:false,enabled:false,role:new URLSearchParams(location.search).get("vista")==="captura"?"capture":"review"});
   if(path==="/api/educo/attendance/summary")return response({data:null});

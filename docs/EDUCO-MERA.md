@@ -1,14 +1,12 @@
 # HumanHub | EDUCO · MERA
 
 ## Alcance y procedencia
-Catálogo provisional de 38 indicadores construido con la matriz de la propuesta revisada de ampliación (versión de 34 páginas, secciones 4 y 9), el informe técnico de la fase original, la ficha de reporte por espacio y el plan operativo actualizado del 24/11/2026. No constituye aceptación contractual ni sustituye los originales. No se han incluido datos reales ni documentos internos en este repositorio público.
+La sección 9 de la *Propuesta consolidada Fundainil-Educo* define el Marco Lógico del proyecto **Espacios de Apoyo y Educación Alternativa en Situación de Emergencias: fortalecimiento y ampliación de entornos protectores para la continuidad educativa y el bienestar psicosocial de NNA afectados por la emergencia sísmica en Venezuela**. El período planificado va del 5 de octubre de 2026 al 4 de mayo de 2027.
 
-- VE3501 y ampliación tienen metas separadas; el consolidado integrado debe ser depurado, no se suman personas entre fases.
-- Propuesta revisada: 1.300 NNA en al menos un servicio, 4 espacios fijos, 180 sesiones PS (confirmación pendiente en la matriz), 120 mujeres orientadas, 50 líderes formados de los cuales 24 lideresas, 600 kits escolares y 350 menstruales, 72 traslados; 80% percepción de seguridad, 75% avance en competencias, 100% (4/4) procedimientos de protección. La revisión plantea continuidad WASH sin nuevas instalaciones financiadas por la ampliación.
-- La propuesta anterior contiene metas diferentes. La revisión modifica duración y presupuesto; confirmar versión firmada y conciliación financiera antes de configurar compromisos. No se cargan importes ni se da por aprobada una revisión.
-- Plan operativo 25/11–30/12: 480 NNA educación, 360 PS, 60 sesiones por componente, 120 cuidadores, 24 facilitadores y 24 autocuidado, 30 jornadas, 4 comunidades/rutas. Las metas operativas no reemplazan metas del convenio; WASH puntos 2–4 y kits sujetos a stock, sin fijar cifra única.
-- Indirectos: sin meta automática, pendiente criterio IRIS validado por Educo; no multiplicar NNA ni contar directos como indirectos. N/D representa dato no disponible.
-- Caraballeda y Caricuao son comunidades de la propuesta revisada, no certificación de que estén operativas. La ficha admite estado del espacio y evidencia.
+- Las fuentes Fons Català y Comité de Emergencias pertenecen al mismo proyecto. Las metas globales se configuran explícitamente, con desglose por fuente cuando la propuesta lo especifica.
+- Las metas de 2.800 NNA únicos, 380 sesiones psicosociales, 1.100 kits escolares y 750 kits de higiene menstrual tienen unidades distintas. Las sesiones y unidades entregadas no se utilizan para estimar personas únicas.
+- Los códigos A1.1–A1.5 y A2.1–A2.5 se utilizan en las nuevas capturas. A2.2 tiene opciones separadas para los dos tipos de kit. A1.4 corresponde al Fons Català.
+- Las metas porcentuales requieren observaciones y denominadores verificados. Una meta sin cifra explícita se muestra sin valor planificado.
 
 ## Uso en servidor de evaluación
 Abrir /educo desde Centro de Inteligencia. Seleccionar fase y comunidad, o consolidado independiente de proyecto. Registrar solo datos agregados, fuentes codificadas, evidencia y conteos contrastados; las fichas entran en revisión. La validación de gerencia reemplaza versiones del mismo corte, conservando historial. Solo los consolidados de proyecto validados alimentan el tablero. Una cifra acumulada no se calcula sumando fichas, ni tasas sin denominador. Se requiere listado codificado externo para deduplicar personas y verificar que los acumulados corresponden a los cortes. La cobertura de proyecto no es la suma de los servicios.
