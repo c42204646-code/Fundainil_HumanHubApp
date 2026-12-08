@@ -350,21 +350,23 @@ function hhBounded(promise,ms,signal,label){
 function nominalListCapture(project,reach,alive){
  const box=node("section",null,"card"),status=node("p",null,"status"),aiStatus=node("p",null,"section-caption"),summary=node("p","0 participantes","reach-total"),table=node("div",null,"chart-scroll"),confirmation=node("label",null,"check"),confirmed=node("input"),add=node("button","Añadir participante","btn secondary"),clear=node("button","Limpiar lista","btn secondary"),camera=node("input"),gallery=node("input"),preview=node("img",null,"evidence-preview"),generate=node("button","Procesar lista con IA","btn"),cancel=node("button","Cancelar lectura","btn secondary");
  const actions=node("div",null,"actions"),validate=node("button","Aprobar lista y actualizar desagregados","btn green"),unlock=node("button","Editar lista validada","btn secondary"),filter=node("button","Solo por revisar","btn secondary"),rotate=node("button","Rotar 90°","btn secondary"),validationActions=node("div",null,"actions");
+ const serverGenerate=node("button","Leer foto con IA en el servidor","btn");
  const submit=node("button","Guardar reporte y ver códigos","btn green");submit.type="submit";
  let rows=[],file=null,url="",busy=false,epoch=0,controller=null,availability="checking",modelOptions=null,probeId=0,active=true,validated=false,onlyReview=false,rotation=0,checkingIdentities=false;
  summary.setAttribute("aria-live","polite");status.setAttribute("role","status");aiStatus.setAttribute("role","status");
  for(const e of [camera,gallery]){e.type="file";e.accept="image/jpeg,image/png,image/webp";e.hidden=true}camera.setAttribute("capture","environment");
  preview.hidden=true;preview.alt="Vista previa local de la lista";
  confirmed.type="checkbox";confirmation.append(confirmed,document.createTextNode(" He revisado todas las filas y autorizo el registro digital de esta lista conforme a las autorizaciones institucionales vigentes."));
- for(const b of [add,clear,generate,cancel,validate,unlock,filter,rotate])b.type="button";
+ for(const b of [add,clear,serverGenerate,generate,cancel,validate,unlock,filter,rotate])b.type="button";
  function pick(label,input){const b=node("button",label,"btn secondary");b.type="button";b.onclick=()=>input.click();return b}
  const take=pick("Tomar fotografía",camera),attach=pick("Adjuntar fotografía",gallery);
- actions.append(add,take,attach,rotate,generate,cancel,filter,clear);validationActions.append(validate,unlock,submit);
- box.append(node("h2","2. Registro de participantes"),node("p","Añade participantes manualmente o lee una fotografía con Gemini Nano o con el OCR local de respaldo. Puedes añadir varias páginas a la misma lista. Al aprobar, HumanHub buscará coincidencias por nombre. Si no hay coincidencia y la edad está informada, se generará un código al guardar. Las filas pendientes solo cuentan como asistencias. La foto se procesa en el dispositivo.","section-caption"),actions,camera,gallery,aiStatus,preview,table,summary,confirmation,validationActions,status);
+ generate.className="btn secondary";
+ actions.append(add,take,attach,rotate,serverGenerate,generate,cancel,filter,clear);validationActions.append(validate,unlock,submit);
+ box.append(node("h2","2. Registro de participantes"),node("p","Añade participantes manualmente o lee una fotografía con IA en el servidor o con un lector local. Puedes añadir varias páginas a la misma lista. Al aprobar, HumanHub buscará coincidencias por nombre. Si no hay coincidencia y la edad está informada, se generará un código al guardar. Las filas pendientes solo cuentan como asistencias. Antes de usar la IA en el servidor, confirma el envío de la foto.","section-caption"),actions,camera,gallery,aiStatus,preview,table,summary,confirmation,validationActions,status);
  function sync(){
   const locked=busy||checkingIdentities||validated;
   for(const e of [take,attach,add])e.disabled=locked||rows.length>=100;
-  clear.disabled=busy||checkingIdentities||(!rows.length&&!url&&!file);generate.disabled=locked||!file;
+  clear.disabled=busy||checkingIdentities||(!rows.length&&!url&&!file);serverGenerate.disabled=generate.disabled=locked||!file;
   generate.textContent=availability==="checking"||hhLocalAiReady(availability)?"Procesar lista con IA":"Leer con OCR local";rotate.hidden=!file;rotate.disabled=locked;cancel.hidden=!busy;cancel.disabled=!busy;
   for(const el of table.querySelectorAll("input,select,button"))el.disabled=locked;
   confirmed.disabled=locked||!rows.length;validate.hidden=validated;validate.disabled=checkingIdentities||busy||!rows.length||!confirmed.checked;unlock.hidden=!validated;unlock.disabled=busy;
@@ -504,6 +506,45 @@ function nominalListCapture(project,reach,alive){
    (review===1?" Revisa una fila con datos dudosos o incompletos.":review?" Revisa "+review+" filas con datos dudosos o incompletos.":" Compara los datos con la foto antes de aprobar.");
   file=null;sync();
  }
+ serverGenerate.onclick=async()=>{
+  if(busy||checkingIdentities||validated||!file||!active||!accessToken)return;
+  const warning="HumanHub enviará esta foto a su servidor y a Google Vertex AI para transcribir la lista. Continúa solo si la foto está autorizada."+
+   (rows.length?" Las filas se añadirán al borrador.":"");
+  if(!confirm(warning))return;
+  const selected=file,id=++epoch;controller=new AbortController();const signal=controller.signal;
+  busy=true;confirmed.checked=false;sync();status.textContent="Preparando fotografía…";
+  const current=()=>alive()&&active&&id===epoch;
+  try{
+   const jpeg=await hhBounded(hhPreparePhoto(selected,rotation,{maxEdge:2200,quality:.88}),15000,signal,"Preparación agotada");
+   if(!current()||signal.aborted)return;
+   if(jpeg.size>2500000){status.textContent="La foto supera el tamaño permitido. Recorta la lista o divide las filas en dos fotos.";return}
+   status.textContent="La IA del servidor está leyendo la lista…";
+   const response=await hhBounded(fetch("/api/attendance-vision",{
+    method:"POST",headers:{Authorization:"Bearer "+accessToken,"Content-Type":"image/jpeg","X-HumanHub-Project":project},
+    body:jpeg,signal,cache:"no-store",credentials:"omit",redirect:"error"
+   }),60000,signal,"Lectura del servidor agotada");
+   const payload=await hhBounded(response.json().catch(()=>null),5000,signal,"Respuesta del servidor agotada");
+   if(!current()||signal.aborted)return;
+   if(!response.ok){
+    const messages={
+     sign_in:"Vuelve a iniciar sesión para usar la IA del servidor.",
+     forbidden:"Tu cuenta no tiene permiso para leer listas con IA en este proyecto.",
+     quota:"Se alcanzó el límite temporal de lecturas. Intenta más tarde o usa el lector local.",
+     busy:"La IA del servidor está ocupada. Intenta de nuevo en unos minutos.",
+     invalid_photo:"La foto no se pudo preparar. Prueba con otra imagen o con menos filas.",
+     incomplete_list:"La IA no devolvió una tabla completa. Prueba con menos filas o una foto más nítida.",
+     timeout:"La IA tardó demasiado. Intenta con una foto que tenga menos filas."
+    };
+    status.textContent=(messages[payload?.error]??"La IA del servidor no está disponible. Puedes usar el lector local.")+" La tabla anterior se conserva.";
+    return;
+   }
+   const next=parseLocalVision(JSON.stringify(payload)).map(row=>({...row,source:"ai_server"}));
+   addPhotoRows(next,"La IA del servidor");
+  }catch(error){
+   if(current())status.textContent=signal.aborted?"Lectura cancelada.":
+    (error.name==="TimeoutError"?"La IA tardó demasiado. Intenta con menos filas.":"No se pudo leer la foto con la IA del servidor.")+" La tabla anterior se conserva.";
+  }finally{if(id===epoch){controller?.abort();controller=null;busy=false;sync()}}
+ };
  generate.onclick=async()=>{
   if(busy||checkingIdentities||validated||!file||!active)return;
   if(!confirm(rows.length?"La lectura añadirá las filas al listado actual. Verifica posibles duplicidades. ¿Continuar?":"La lista sustituirá los valores del cuadro de edad y sexo. ¿Continuar?"))return;
@@ -569,7 +610,7 @@ function nominalListCapture(project,reach,alive){
   }catch(e){if(alive()&&active&&id===epoch){const reasons={NotSupportedError:"La configuración visual de Chrome no está disponible.",NotAllowedError:"Chrome no autorizó activar el modelo. Pulsa Procesar lista otra vez o revisa los permisos del navegador.",QuotaExceededError:"La imagen o la lista supera el contexto del modelo. Intenta una fotografía de menos filas.",InvalidStateError:"El modelo aún no está listo. Intenta nuevamente.",NetworkError:"No se pudo descargar el modelo. Comprueba la conexión.",SyntaxError:"El modelo no devolvió una tabla válida. Intenta con una imagen más nítida.",SecurityError:"Chrome bloqueó la ejecución local.",TimeoutError:"El modelo no respondió dentro del tiempo permitido."};status.textContent=signal.aborted?"Lectura cancelada.":stage+": "+(stage==="OCR local"?"No se pudo terminar la lectura. Intenta otra foto o añade las filas manualmente.":e instanceof LocalVisionFormatError?e.message+" Intenta una foto más nítida o con menos filas.":e instanceof RangeError&&stage==="Validación de respuesta"?e.message:reasons[e.name]||"No se pudo completar esta etapa.")+" La tabla anterior se conserva."}}
   finally{if(id===epoch)controller?.abort();try{session?.destroy()}catch{}if(id===epoch){busy=false;controller=null;sync();if(alive()&&active)checkModel()}}
  };
- function getRows(){if(checkingIdentities)throw Error("Espera la verificación de los códigos de beneficiario.");if(busy)throw Error("Finaliza o cancela la lectura con IA.");if(!rows.length)return null;if(!validated)throw Error("Valida la lista antes de guardar el reporte.");validateRows();reach.fill(rows,true);const methods=new Set(rows.map(r=>r.source));return {rows:rows.map(r=>({full_name:r.name.trim(),age:r.age,sex:r.sex,participant_code:r.participantCode||null})),method:methods.size>1?"mixed":methods.has("ai_local")?"ai_local":"manual"}}
+ function getRows(){if(checkingIdentities)throw Error("Espera la verificación de los códigos de beneficiario.");if(busy)throw Error("Finaliza o cancela la lectura con IA.");if(!rows.length)return null;if(!validated)throw Error("Valida la lista antes de guardar el reporte.");validateRows();reach.fill(rows,true);const methods=new Set(rows.map(r=>r.source));return {rows:rows.map(r=>({full_name:r.name.trim(),age:r.age,sex:r.sex,participant_code:r.participantCode||null})),method:methods.size>1?"mixed":[...methods][0]}}
  render();sync();checkModel();
  return {box,submit,clear:reset,getRows,showStatus:text=>{status.textContent=text},scopeChanged(){if(checkingIdentities){epoch++;checkingIdentities=false}if(rows.length){recalc();render();status.textContent="Cambió el proyecto, fecha o sesión. Valida la lista nuevamente."}},dispose(){active=false;reset()}};
 }
