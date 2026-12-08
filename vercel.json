@@ -1,6 +1,6 @@
 {
   "framework": null,
-  "installCommand": "npm install --no-save --no-audit --no-fund --ignore-scripts jspdf@4.2.1",
+  "installCommand": "npm install --no-save --no-audit --no-fund --ignore-scripts tesseract.js@6.0.1 tesseract.js-core@6.1.2 @tesseract.js-data/spa@1.0.0 jspdf@4.2.1",
   "buildCommand": "node scripts/build-sandbox.mjs",
   "outputDirectory": "sandbox-dist",
   "rewrites": [

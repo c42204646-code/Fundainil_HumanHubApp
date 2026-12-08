@@ -37,15 +37,27 @@ for(const file of ["sandbox.js","sandbox.css"])await copyFile("preview/"+file,ou
 await copyFile("preview/portal.html",out+"/demo.html");
 await copyFile("preview/access.html",out+"/index.html");
 await copyFile("preview/access.html",out+"/acceso.html");
-for(const f of ["portal.js","portal.css","educo-logo.svg","access.js","participant-identities.js","mera-dashboard.js"])await copyFile("preview/"+f,out+"/intelligence/"+f);
+for(const f of ["portal.js","portal.css","educo-logo.svg","access.js","participant-identities.js","mera-dashboard.js","attendance-ocr.js"])await copyFile("preview/"+f,out+"/intelligence/"+f);
 console.log("Static HumanHub preview built: "+indicators.length+" indicators; no backend, no credentials, no data writes.");
 
- // Serve only the PDF library; vision runs in the browser's built-in model.
+ // Serve the browser OCR engine and the PDF library from the app itself.
  const vendor=out+"/intelligence/vendor";
- await mkdir(vendor,{recursive:true});
+ const ocr=vendor+"/ocr";
+ await mkdir(ocr+"/core",{recursive:true});
+ await mkdir(ocr+"/lang",{recursive:true});
+ for(const file of ["tesseract.min.js","worker.min.js"]){
+   await copyFile("node_modules/tesseract.js/dist/"+file,ocr+"/"+file);
+ }
+ const core="node_modules/tesseract.js-core";
+ // OEM 1 uses the LSTM-only core. Include the SIMD and portable variants and their licenses.
+ for(const file of ["tesseract-core-lstm.wasm.js","tesseract-core-simd-lstm.wasm.js","LICENSE"]){
+   await copyFile(core+"/"+file,ocr+"/core/"+file);
+ }
+ await copyFile("node_modules/tesseract.js/LICENSE.md",ocr+"/LICENSE.md");
+ await copyFile("node_modules/@tesseract.js-data/spa/4.0.0_best_int/spa.traineddata.gz",ocr+"/lang/spa.traineddata.gz");
  await copyFile("node_modules/jspdf/dist/jspdf.umd.min.js",vendor+"/jspdf.umd.min.js");
  for(const file of ["index.html","acceso.html"]){
    const html=await readFile(out+"/"+file,"utf8");
    await writeFile(out+"/"+file,html.replace('<script src="/intelligence/access.js" defer></script>','<script src="/intelligence/sandbox-data.js" defer></script><script src="/intelligence/access.js" defer></script>').replace("</head>",'<script src="/intelligence/vendor/jspdf.umd.min.js" defer></script></head>'));
  }
- console.log("Local PDF assets copied.");
+ console.log("Local OCR and PDF assets copied.");

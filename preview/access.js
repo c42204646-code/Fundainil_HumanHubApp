@@ -360,11 +360,12 @@ function nominalListCapture(project,reach,alive){
  function pick(label,input){const b=node("button",label,"btn secondary");b.type="button";b.onclick=()=>input.click();return b}
  const take=pick("Tomar fotografía",camera),attach=pick("Adjuntar fotografía",gallery);
  actions.append(add,take,attach,rotate,generate,cancel,filter,clear);validationActions.append(validate,unlock,submit);
- box.append(node("h2","2. Registro de participantes"),node("p","Añade participantes manualmente o lee una fotografía con IA local cuando el equipo sea compatible. Puedes añadir varias páginas a la misma lista. Al aprobar, HumanHub buscará coincidencias por nombre. Si no hay coincidencia y la edad está informada, se generará un código al guardar. Las filas pendientes solo cuentan como asistencias. La foto se procesa en el dispositivo.","section-caption"),actions,camera,gallery,aiStatus,preview,table,summary,confirmation,validationActions,status);
+ box.append(node("h2","2. Registro de participantes"),node("p","Añade participantes manualmente o lee una fotografía con Gemini Nano o con el OCR local de respaldo. Puedes añadir varias páginas a la misma lista. Al aprobar, HumanHub buscará coincidencias por nombre. Si no hay coincidencia y la edad está informada, se generará un código al guardar. Las filas pendientes solo cuentan como asistencias. La foto se procesa en el dispositivo.","section-caption"),actions,camera,gallery,aiStatus,preview,table,summary,confirmation,validationActions,status);
  function sync(){
   const locked=busy||checkingIdentities||validated;
   for(const e of [take,attach,add])e.disabled=locked||rows.length>=100;
-  clear.disabled=busy||checkingIdentities||(!rows.length&&!url&&!file);generate.disabled=locked||!file;rotate.hidden=!file;rotate.disabled=locked;cancel.hidden=!busy;cancel.disabled=!busy;
+  clear.disabled=busy||checkingIdentities||(!rows.length&&!url&&!file);generate.disabled=locked||!file;
+  generate.textContent=availability==="checking"||hhLocalAiReady(availability)?"Procesar lista con IA":"Leer con OCR local";rotate.hidden=!file;rotate.disabled=locked;cancel.hidden=!busy;cancel.disabled=!busy;
   for(const el of table.querySelectorAll("input,select,button"))el.disabled=locked;
   confirmed.disabled=locked||!rows.length;validate.hidden=validated;validate.disabled=checkingIdentities||busy||!rows.length||!confirmed.checked;unlock.hidden=!validated;unlock.disabled=busy;
   submit.hidden=!validated;
@@ -476,11 +477,9 @@ function nominalListCapture(project,reach,alive){
  camera.onchange=()=>selectPhoto(camera.files?.[0]);gallery.onchange=()=>selectPhoto(gallery.files?.[0]);
  rotate.onclick=async()=>{if(!file||busy||validated)return;const id=++epoch,turn=(rotation+90)%360;busy=true;sync();status.textContent="Girando fotografía…";try{const blob=await hhBounded(hhPreparePhoto(file,turn),15000,null,"Preparación agotada");if(!alive()||!active||id!==epoch)return;const next=URL.createObjectURL(blob);if(url)URL.revokeObjectURL(url);url=next;preview.src=url;rotation=turn;status.textContent="Fotografía girada."}catch{if(alive()&&id===epoch)status.textContent="No se pudo girar la foto. Se conserva la imagen anterior."}finally{if(id===epoch){busy=false;sync()}}};
  function explainModel(){
-  if(availability==="missing")return "Este Chrome no expone la API de IA local. La tabla manual está disponible.";
-  if(availability==="blocked")return "Chrome bloqueó el acceso a la IA local. Revisa las políticas del navegador o consulta al administrador del equipo.";
-  if(availability==="text-only")return "Chrome ofrece IA local para texto, pero no tiene disponible el modelo para imágenes en este perfil.";
-  if(availability==="unavailable")return "Gemini Nano no está disponible en este perfil de Chrome. Consulta chrome://on-device-internals para revisar el estado del modelo.";
-  if(availability==="check-failed")return "Chrome no respondió a la comprobación de IA local. Si ya adjuntaste la foto, pulsa Procesar lista con IA para reintentar.";
+  if(["missing","blocked","text-only","unavailable","check-failed"].includes(availability)){
+   return "La IA visual de Chrome no está disponible. Adjunta la foto y pulsa Leer con OCR local. Coteja todas las filas con el original, especialmente si hay texto manuscrito.";
+  }
   if(availability==="available")return "IA visual lista.";
   if(availability==="downloadable"||availability==="downloading")return "La primera lectura descargará el modelo de Chrome. La foto se procesa en el dispositivo.";
   return "Comprobando IA visual…";
@@ -496,16 +495,34 @@ function nominalListCapture(project,reach,alive){
  add.onclick=()=>{if(busy||validated||rows.length>=100)return;if(!rows.length&&!confirm("La lista individual sustituirá los valores del cuadro de edad y sexo. ¿Continuar?"))return;rows.push({name:"",age:null,sex:"unknown",aiReview:false,source:"manual"});recalc();render()};
  clear.onclick=()=>{if(!busy&&(rows.length||file||url)&&confirm("¿Limpiar lista y fotografía seleccionada?"))reset()};
  cancel.onclick=()=>{controller?.abort();status.textContent="Cancelando lectura…"};
+ function addPhotoRows(next,reader){
+  if(!next.length){status.textContent=reader+" no detectó filas legibles. Prueba con una foto más nítida o añade las filas manualmente.";return}
+  if(rows.length+next.length>100){status.textContent="La lista supera 100 filas. La tabla anterior se conserva.";return}
+  rows.push(...next);recalc();render();
+  const review=next.filter(row=>row.aiReview).length;
+  status.textContent=(next.length===1?"Se añadió una fila al borrador.":"Se añadieron "+next.length+" filas al borrador.")+
+   (review===1?" Revisa una fila con datos dudosos o incompletos.":review?" Revisa "+review+" filas con datos dudosos o incompletos.":" Compara los datos con la foto antes de aprobar.");
+  file=null;sync();
+ }
  generate.onclick=async()=>{
   if(busy||checkingIdentities||validated||!file||!active)return;
-  if(!confirm(rows.length?"La IA añadirá las filas al listado actual. Verifica posibles duplicidades. ¿Continuar?":"La lista sustituirá los valores del cuadro de edad y sexo. ¿Continuar?"))return;
-  const selected=file,id=++epoch;controller=new AbortController();const signal=controller.signal;busy=true;confirmed.checked=false;sync();status.textContent="Preparando IA local…";let session,stage="Comprobación";
+  if(!confirm(rows.length?"La lectura añadirá las filas al listado actual. Verifica posibles duplicidades. ¿Continuar?":"La lista sustituirá los valores del cuadro de edad y sexo. ¿Continuar?"))return;
+  const selected=file,id=++epoch;controller=new AbortController();const signal=controller.signal;busy=true;confirmed.checked=false;sync();status.textContent="Preparando lectura local…";let session,stage="Comprobación";
+  const isCurrent=()=>alive()&&active&&id===epoch&&!signal.aborted;
   try{
    if(!modelOptions||!hhLocalAiReady(availability)){
-    const result=await hhBounded(hhLocalAiProbe(globalThis.LanguageModel),10000,signal,"Comprobación del modelo agotada");
-    if(!alive()||!active||id!==epoch||signal.aborted)return;
+    let result;
+    try{result=await hhBounded(hhLocalAiProbe(globalThis.LanguageModel),10000,signal,"Comprobación del modelo agotada")}
+    catch(error){if(signal.aborted)throw error;result={availability:"check-failed",options:null}}
+    if(!isCurrent())return;
     availability=result.availability;modelOptions=result.options;aiStatus.textContent=explainModel();
-    if(!modelOptions){status.textContent=explainModel();return}
+    if(!modelOptions){
+     stage="OCR local";status.textContent="Preparando la fotografía para el OCR local…";
+     const photo=await hhBounded(hhPreparePhoto(selected,rotation,{maxEdge:2500,quality:.94}),15000,signal,"Preparación de la imagen agotada");
+     const next=await recognizeAttendanceOcr(photo,signal,text=>{if(isCurrent())status.textContent=text});
+     if(isCurrent())addPhotoRows(next,"El OCR local");
+     return;
+    }
     if(availability!=="available"&&globalThis.navigator?.userActivation&&!globalThis.navigator.userActivation.isActive){status.textContent="Modelo compatible detectado. Pulsa Procesar lista con IA otra vez para iniciar su descarga.";return}
    }
    const options=modelOptions;stage="Activación del modelo";status.textContent="Activando el modelo local…";
@@ -548,14 +565,8 @@ function nominalListCapture(project,reach,alive){
     if(!alive()||!active||id!==epoch||signal.aborted)return;
     next=parseLocalVision(raw);
    }
-   if(!next.length){status.textContent="La IA no detectó filas. Revisa la foto o registra manualmente.";return}
-   if(rows.length+next.length>100){status.textContent="La lista supera 100 filas. No se modificó la tabla.";return}
-   rows.push(...next);recalc();render();
-   const review=next.filter(row=>row.aiReview).length;
-   status.textContent=(next.length===1?"Se añadió una fila al borrador.":"Se añadieron "+next.length+" filas al borrador.")+
-    (review===1?" Revisa una fila con datos dudosos o incompletos.":review?" Revisa "+review+" filas con datos dudosos o incompletos.":" Compara los datos con la foto antes de aprobar.");
-   file=null;sync();
-  }catch(e){if(alive()&&active&&id===epoch){const reasons={NotSupportedError:"La configuración visual de Chrome no está disponible.",NotAllowedError:"Chrome no autorizó activar el modelo. Pulsa Procesar lista otra vez o revisa los permisos del navegador.",QuotaExceededError:"La imagen o la lista supera el contexto del modelo. Intenta una fotografía de menos filas.",InvalidStateError:"El modelo aún no está listo. Intenta nuevamente.",NetworkError:"No se pudo descargar el modelo. Comprueba la conexión.",SyntaxError:"El modelo no devolvió una tabla válida. Intenta con una imagen más nítida.",SecurityError:"Chrome bloqueó la ejecución local.",TimeoutError:"El modelo no respondió dentro del tiempo permitido."};status.textContent=signal.aborted?"Lectura cancelada.":stage+": "+(e instanceof LocalVisionFormatError?e.message+" Intenta una foto más nítida o con menos filas.":e instanceof RangeError&&stage==="Validación de respuesta"?e.message:reasons[e.name]||"No se pudo completar esta etapa.")+" La tabla anterior se conserva."}}
+   addPhotoRows(next,"La IA visual");
+  }catch(e){if(alive()&&active&&id===epoch){const reasons={NotSupportedError:"La configuración visual de Chrome no está disponible.",NotAllowedError:"Chrome no autorizó activar el modelo. Pulsa Procesar lista otra vez o revisa los permisos del navegador.",QuotaExceededError:"La imagen o la lista supera el contexto del modelo. Intenta una fotografía de menos filas.",InvalidStateError:"El modelo aún no está listo. Intenta nuevamente.",NetworkError:"No se pudo descargar el modelo. Comprueba la conexión.",SyntaxError:"El modelo no devolvió una tabla válida. Intenta con una imagen más nítida.",SecurityError:"Chrome bloqueó la ejecución local.",TimeoutError:"El modelo no respondió dentro del tiempo permitido."};status.textContent=signal.aborted?"Lectura cancelada.":stage+": "+(stage==="OCR local"?"No se pudo terminar la lectura. Intenta otra foto o añade las filas manualmente.":e instanceof LocalVisionFormatError?e.message+" Intenta una foto más nítida o con menos filas.":e instanceof RangeError&&stage==="Validación de respuesta"?e.message:reasons[e.name]||"No se pudo completar esta etapa.")+" La tabla anterior se conserva."}}
   finally{if(id===epoch)controller?.abort();try{session?.destroy()}catch{}if(id===epoch){busy=false;controller=null;sync();if(alive()&&active)checkModel()}}
  };
  function getRows(){if(checkingIdentities)throw Error("Espera la verificación de los códigos de beneficiario.");if(busy)throw Error("Finaliza o cancela la lectura con IA.");if(!rows.length)return null;if(!validated)throw Error("Valida la lista antes de guardar el reporte.");validateRows();reach.fill(rows,true);const methods=new Set(rows.map(r=>r.source));return {rows:rows.map(r=>({full_name:r.name.trim(),age:r.age,sex:r.sex,participant_code:r.participantCode||null})),method:methods.size>1?"mixed":methods.has("ai_local")?"ai_local":"manual"}}
