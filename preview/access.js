@@ -348,7 +348,12 @@ function hhBounded(promise,ms,signal,label){
  });
 }
 function nominalListCapture(project,reach,alive){
- const box=node("section",null,"card"),status=node("p",null,"status"),aiStatus=node("p",null,"section-caption"),summary=node("p","0 participantes","reach-total"),table=node("div",null,"chart-scroll"),confirmation=node("label",null,"check"),confirmed=node("input"),add=node("button","Añadir participante","btn secondary"),clear=node("button","Limpiar lista","btn secondary"),camera=node("input"),gallery=node("input"),preview=node("img",null,"evidence-preview"),generate=node("button","Procesar lista con IA","btn"),cancel=node("button","Cancelar lectura","btn secondary");
+ const remoteVision=globalThis.HH_ATTENDANCE_VISION===true;
+ const box=node("section",null,"card attendance-capture"),status=node("p",null,"status"),aiStatus=node("p",null,"section-caption"),summary=node("p","0 participantes","reach-total"),table=node("div",null,"chart-scroll attendance-list"),confirmation=node("label",null,"check"),confirmed=node("input"),add=node("button","Añadir participante","btn secondary"),clear=node("button","Limpiar lista","btn secondary"),camera=node("input"),gallery=node("input"),preview=node("img",null,"evidence-preview"),generate=node("button",remoteVision?"Leer foto con IA":"Leer con IA de Chrome","btn"),localVision=node("button","Leer con IA de Chrome","btn secondary"),printed=node("button","Leer lista impresa","btn secondary"),cancel=node("button","Cancelar lectura","btn secondary");
+ const photoTools=node("div",null,"attendance-photo-tools"),openPhoto=node("button","Ver foto en pantalla completa","btn secondary");
+ const photoDialog=node("dialog",null,"attendance-photo-dialog"),photoHeader=node("header",null,"attendance-photo-header"),photoControls=node("div",null,"attendance-photo-controls");
+ const photoScroll=node("div",null,"attendance-photo-scroll"),fullPhoto=node("img"),zoomLevel=node("output","100 %");
+ const closePhoto=node("button","Cerrar foto","btn secondary"),zoomOut=node("button","−","btn secondary"),zoomIn=node("button","+","btn secondary"),zoomFit=node("button","Ajustar","btn secondary");
  const actions=node("div",null,"actions"),validate=node("button","Aprobar lista y actualizar desagregados","btn green"),unlock=node("button","Editar lista validada","btn secondary"),filter=node("button","Solo por revisar","btn secondary"),rotate=node("button","Rotar 90°","btn secondary"),validationActions=node("div",null,"actions");
  const submit=node("button","Guardar reporte y ver códigos","btn green");submit.type="submit";
  let rows=[],file=null,url="",busy=false,epoch=0,controller=null,availability="checking",modelOptions=null,probeId=0,active=true,validated=false,onlyReview=false,rotation=0,checkingIdentities=false;
@@ -356,17 +361,33 @@ function nominalListCapture(project,reach,alive){
  for(const e of [camera,gallery]){e.type="file";e.accept="image/jpeg,image/png,image/webp";e.hidden=true}camera.setAttribute("capture","environment");
  preview.hidden=true;preview.alt="Vista previa local de la lista";
  confirmed.type="checkbox";confirmation.append(confirmed,document.createTextNode(" He revisado todas las filas y autorizo el registro digital de esta lista conforme a las autorizaciones institucionales vigentes."));
- for(const b of [add,clear,generate,cancel,validate,unlock,filter,rotate])b.type="button";
+ for(const b of [add,clear,generate,localVision,printed,openPhoto,closePhoto,zoomOut,zoomIn,zoomFit,cancel,validate,unlock,filter,rotate])b.type="button";
+ openPhoto.setAttribute("aria-haspopup","dialog");
+ photoDialog.setAttribute("aria-label","Foto de la lista de asistencia");
+ zoomOut.setAttribute("aria-label","Alejar foto");zoomIn.setAttribute("aria-label","Acercar foto");
+ photoScroll.tabIndex=0;
+ photoScroll.setAttribute("aria-label","Foto ampliada. Desliza para ver otras partes.");
+ fullPhoto.alt=preview.alt;
+ fullPhoto.draggable=false;
+ photoTools.append(openPhoto);
+ photoHeader.append(node("h3","Foto de asistencia"),closePhoto);
+ photoControls.append(zoomOut,zoomLevel,zoomIn,zoomFit);
+ photoScroll.append(fullPhoto);
+ photoDialog.append(photoHeader,photoControls,photoScroll);
  function pick(label,input){const b=node("button",label,"btn secondary");b.type="button";b.onclick=()=>input.click();return b}
  const take=pick("Tomar fotografía",camera),attach=pick("Adjuntar fotografía",gallery);
- actions.append(add,take,attach,rotate,generate,cancel,filter,clear);validationActions.append(validate,unlock,submit);
- box.append(node("h2","2. Registro de participantes"),node("p","Añade participantes manualmente o lee una fotografía con Gemini Nano o con el OCR local de respaldo. Puedes añadir varias páginas a la misma lista. Al aprobar, HumanHub buscará coincidencias por nombre. Si no hay coincidencia y la edad está informada, se generará un código al guardar. Las filas pendientes solo cuentan como asistencias. La foto se procesa en el dispositivo.","section-caption"),actions,camera,gallery,aiStatus,preview,table,summary,confirmation,validationActions,status);
+ actions.append(add,take,attach,rotate,generate,localVision,printed,cancel,filter,clear);validationActions.append(validate,unlock,submit);
+ box.append(node("h2","2. Registro de participantes"),node("p",remoteVision
+  ?"Adjunta una página bien iluminada con las columnas visibles. Leer foto con IA envía la imagen al servicio de lectura autorizado. Revisa la tabla antes de aprobar."
+  :"Adjunta una página bien iluminada con las columnas visibles. La foto se procesa en el dispositivo. Revisa la tabla antes de aprobar.","section-caption"),actions,camera,gallery,aiStatus,preview,photoTools,table,summary,confirmation,validationActions,status,photoDialog);
  function sync(){
   const locked=busy||checkingIdentities||validated;
   for(const e of [take,attach,add])e.disabled=locked||rows.length>=100;
-  clear.disabled=busy||checkingIdentities||(!rows.length&&!url&&!file);generate.disabled=locked||!file;
-  generate.textContent=availability==="checking"||hhLocalAiReady(availability)?"Procesar lista con IA":"Leer con OCR local";rotate.hidden=!file;rotate.disabled=locked;cancel.hidden=!busy;cancel.disabled=!busy;
-  for(const el of table.querySelectorAll("input,select,button"))el.disabled=locked;
+  clear.disabled=busy||checkingIdentities||(!rows.length&&!url&&!file);generate.disabled=locked||!file;rotate.hidden=!file;rotate.disabled=locked;cancel.hidden=!busy;cancel.disabled=!busy;
+  localVision.hidden=!remoteVision||!file;localVision.disabled=locked||!file;
+  printed.hidden=!file;printed.disabled=locked||!file;
+  photoTools.hidden=!url;
+  for(const el of table.querySelectorAll("input,select,textarea,button"))el.disabled=locked;
   confirmed.disabled=locked||!rows.length;validate.hidden=validated;validate.disabled=checkingIdentities||busy||!rows.length||!confirmed.checked;unlock.hidden=!validated;unlock.disabled=busy;
   submit.hidden=!validated;
   filter.disabled=checkingIdentities;filter.hidden=!rows.length||validated;filter.textContent=onlyReview?"Mostrar todas ("+rows.length+")":"Solo por revisar ("+rows.filter(needsReview).length+")";
@@ -444,16 +465,24 @@ function nominalListCapture(project,reach,alive){
  function render(){
   table.replaceChildren();
   if(!rows.length){table.append(node("p","Todavía no hay participantes. También puedes introducir directamente los totales en el cuadro inferior.","section-caption"));updateSummary();return}
-  const t=node("table"),head=node("thead"),h=node("tr"),body=node("tbody");for(const label of ["N°","Nombres y apellidos","Edad","Sexo","Código de beneficiario","Revisión","Quitar"])h.append(node("th",label));head.append(h);
+  const t=node("table"),head=node("thead"),h=node("tr"),body=node("tbody");
+  t.setAttribute("role","table");head.setAttribute("role","rowgroup");body.setAttribute("role","rowgroup");h.setAttribute("role","row");
+  for(const label of ["N°","Nombres y apellidos","Edad","Sexo","Código de beneficiario","Revisión","Quitar"]){
+   const th=node("th",label);th.scope="col";th.setAttribute("role","columnheader");h.append(th);
+  }
+  head.append(h);
   for(const [i,r] of rows.entries()){
    if(onlyReview&&!needsReview(r))continue;
-   const tr=node("tr"),name=node("input"),age=node("input"),sex=node("select"),flag=node("td"),remove=node("button","×","btn secondary");
-   name.type="text";name.maxLength=120;name.value=r.name;name.setAttribute("aria-label","Nombres y apellidos, fila "+(i+1));name.size=22;
+   const tr=node("tr"),name=node("textarea",null,"attendance-name-input"),age=node("input"),sex=node("select"),flag=node("span"),remove=node("button","×","btn secondary");
+   tr.setAttribute("role","row");
+   name.rows=2;name.maxLength=120;name.value=r.name;name.setAttribute("aria-label","Nombres y apellidos, fila "+(i+1));
    age.type="number";age.min="0";age.max="120";age.step="1";age.inputMode="numeric";age.value=r.age??"";age.setAttribute("aria-label","Edad, fila "+(i+1));
    for(const [value,label] of [["unknown","S/I"],["female","F"],["male","M"]]){const o=node("option",label);o.value=value;sex.append(o)}sex.value=r.sex;sex.setAttribute("aria-label","Sexo, fila "+(i+1));
    const updateFlag=()=>{flag.textContent=!r.name.trim()?"Falta nombre":!Number.isInteger(r.age)||r.age<0||r.age>120?"Revisar edad":r.sex==="unknown"?"Sexo sin informar":r.aiReview?"Cotejar con la foto":"Correcto"};
    function edit(){if(busy||validated)return;r.name=name.value;r.age=age.value===""?null:Number(age.value);r.sex=sex.value;updateFlag();recalc()}
-   name.oninput=age.oninput=edit;sex.onchange=edit;
+   name.onkeydown=event=>{if(event.key==="Enter"&&!event.isComposing)event.preventDefault()};
+   name.oninput=()=>{name.value=name.value.replace(/[\r\n]+/g," ");edit()};
+   age.oninput=edit;sex.onchange=edit;
    const originalName=normalizedIdentityName(r.name);
    name.onchange=()=>{
     if(normalizedIdentityName(name.value)===originalName)return;
@@ -467,76 +496,96 @@ function nominalListCapture(project,reach,alive){
     initialMatches:r.identityDeferred?[]:r.identityMatches,
     editable:()=>alive()&&active&&!busy&&!checkingIdentities&&!validated&&identity.isConnected,
     changed:(code,deferred)=>{r.participantCode=code;r.identityDeferred=deferred;r.autoIdentity=false;recalc()}});
-   for(const e of [node("span",String(i+1)),name,age,sex,identity]){const td=node("td");td.append(e);tr.append(td)}updateFlag();const last=node("td");last.append(remove);tr.append(flag,last);body.append(tr);
+   const cells=[
+    ["number",node("span",String(i+1))],["name",name,"Nombres y apellidos"],["age",age,"Edad"],
+    ["sex",sex,"Sexo"],["code",identity,"Código de beneficiario"],["review",flag],["remove",remove]
+   ];
+   for(const [part,control,label] of cells){
+    const td=node("td",null,"attendance-cell-"+part);td.setAttribute("role","cell");
+    if(label){
+     const caption=node("span",label,"attendance-field-caption");caption.setAttribute("aria-hidden","true");td.append(caption);
+    }
+    td.append(control);tr.append(td);
+   }
+   updateFlag();body.append(tr);
   }
   t.append(head,body);table.append(t);updateSummary()
  }
- function dropPhoto(){if(url)URL.revokeObjectURL(url);url="";file=null;rotation=0;preview.removeAttribute("src");preview.hidden=true;camera.value=gallery.value=""}
+ let zoomPercent=100;
+ function setPhotoZoom(percent,resetPosition=false){
+  const ratio=percent/zoomPercent;
+  const left=resetPosition?0:photoScroll.scrollLeft*ratio;
+  const top=resetPosition?0:photoScroll.scrollTop*ratio;
+  zoomPercent=percent;
+  fullPhoto.style.width=percent+"%";
+  zoomLevel.textContent=percent+" %";
+  zoomOut.disabled=percent<=100;zoomIn.disabled=percent>=400;
+  photoScroll.scrollTo(left,top);
+ }
+ openPhoto.onclick=()=>{
+  if(!url||photoDialog.open)return;
+  fullPhoto.src=preview.src;
+  photoDialog.showModal();
+  setPhotoZoom(100,true);
+ };
+ closePhoto.onclick=()=>photoDialog.close();
+ zoomOut.onclick=()=>setPhotoZoom(zoomPercent-50);
+ zoomIn.onclick=()=>setPhotoZoom(zoomPercent+50);
+ zoomFit.onclick=()=>setPhotoZoom(100,true);
+ photoDialog.onclose=()=>{if(!photoDialog.open)fullPhoto.removeAttribute("src")};
+ function dropPhoto(){if(photoDialog.open)photoDialog.close();fullPhoto.removeAttribute("src");if(url)URL.revokeObjectURL(url);url="";file=null;rotation=0;preview.removeAttribute("src");preview.hidden=true;camera.value=gallery.value=""}
  function reset(){epoch++;controller?.abort();controller=null;busy=false;checkingIdentities=false;const had=rows.length>0;rows=[];validated=false;onlyReview=false;dropPhoto();status.textContent="";confirmed.checked=false;if(had)reach.fill([],false);render()}
- function selectPhoto(f){camera.value=gallery.value="";if(!f||busy||checkingIdentities||validated||!active)return;if(!["image/jpeg","image/png","image/webp"].includes(f.type)||f.size>10*1024*1024){status.textContent="Selecciona JPEG, PNG o WebP de hasta 10 MB.";return}dropPhoto();file=f;url=URL.createObjectURL(f);preview.src=url;preview.hidden=false;status.textContent="Fotografía seleccionada. Puedes rotarla antes de leerla.";sync();checkModel()}
+ function selectPhoto(f){camera.value=gallery.value="";if(!f||busy||checkingIdentities||validated||!active)return;if(!["image/jpeg","image/png","image/webp"].includes(f.type)||f.size>10*1024*1024){status.textContent="Selecciona JPEG, PNG o WebP de hasta 10 MB.";return}dropPhoto();file=f;url=URL.createObjectURL(f);preview.src=url;preview.hidden=false;status.textContent="Foto adjunta. Si está de lado, gírala antes de leerla.";sync();checkModel()}
  camera.onchange=()=>selectPhoto(camera.files?.[0]);gallery.onchange=()=>selectPhoto(gallery.files?.[0]);
  rotate.onclick=async()=>{if(!file||busy||validated)return;const id=++epoch,turn=(rotation+90)%360;busy=true;sync();status.textContent="Girando fotografía…";try{const blob=await hhBounded(hhPreparePhoto(file,turn),15000,null,"Preparación agotada");if(!alive()||!active||id!==epoch)return;const next=URL.createObjectURL(blob);if(url)URL.revokeObjectURL(url);url=next;preview.src=url;rotation=turn;status.textContent="Fotografía girada."}catch{if(alive()&&id===epoch)status.textContent="No se pudo girar la foto. Se conserva la imagen anterior."}finally{if(id===epoch){busy=false;sync()}}};
  function explainModel(){
-  if(["missing","blocked","text-only","unavailable","check-failed"].includes(availability)){
-   return "La IA visual de Chrome no está disponible. Adjunta la foto y pulsa Leer con OCR local. Coteja todas las filas con el original, especialmente si hay texto manuscrito.";
-  }
-  if(availability==="available")return "IA visual lista.";
-  if(availability==="downloadable"||availability==="downloading")return "La primera lectura descargará el modelo de Chrome. La foto se procesa en el dispositivo.";
-  return "Comprobando IA visual…";
+  if(availability==="available")return "IA visual de Chrome lista para leer listas manuscritas o impresas.";
+  if(availability==="downloadable"||availability==="downloading")return "Pulsa Leer con IA de Chrome para descargar o activar el modelo visual.";
+  if(availability==="checking")return "Comprobando si está disponible la IA de Chrome…";
+  if(availability==="missing")return "El navegador no ofrece la IA visual. Para una lista manuscrita, usa Chrome de escritorio compatible o añade los nombres manualmente.";
+  if(availability==="probe_error")return "No se pudo consultar la IA visual de Chrome. Pulsa Leer con IA de Chrome para volver a comprobar.";
+  return "Chrome indica que su modelo visual no está disponible. Si la lista es manuscrita, puedes añadir los nombres manualmente.";
  }
  async function checkModel(){
   const id=++probeId;
-  let result;
-  try{result=await hhBounded(hhLocalAiProbe(globalThis.LanguageModel),10000,null,"Comprobación agotada")}
-  catch{result={availability:"check-failed",options:null}}
+  const result=await hhLocalAiProbe(globalThis.LanguageModel);
   if(!alive()||!active||id!==probeId)return;
-  availability=result.availability;modelOptions=result.options;aiStatus.textContent=explainModel();sync();
+  availability=result.availability;modelOptions=result.options;
+  aiStatus.textContent=remoteVision
+   ? (availability==="available"?"También puedes usar la IA de Chrome para leer en el dispositivo.":"El lector autorizado funciona aunque la IA de Chrome esté desactivada.")
+   : explainModel();
+  sync();
  }
  add.onclick=()=>{if(busy||validated||rows.length>=100)return;if(!rows.length&&!confirm("La lista individual sustituirá los valores del cuadro de edad y sexo. ¿Continuar?"))return;rows.push({name:"",age:null,sex:"unknown",aiReview:false,source:"manual"});recalc();render()};
  clear.onclick=()=>{if(!busy&&(rows.length||file||url)&&confirm("¿Limpiar lista y fotografía seleccionada?"))reset()};
  cancel.onclick=()=>{controller?.abort();status.textContent="Cancelando lectura…"};
- function addPhotoRows(next,reader){
-  if(!next.length){status.textContent=reader+" no detectó filas legibles. Prueba con una foto más nítida o añade las filas manualmente.";return}
-  if(rows.length+next.length>100){status.textContent="La lista supera 100 filas. La tabla anterior se conserva.";return}
-  rows.push(...next);recalc();render();
-  const review=next.filter(row=>row.aiReview).length;
-  status.textContent=(next.length===1?"Se añadió una fila al borrador.":"Se añadieron "+next.length+" filas al borrador.")+
-   (review===1?" Revisa una fila con datos dudosos o incompletos.":review?" Revisa "+review+" filas con datos dudosos o incompletos.":" Compara los datos con la foto antes de aprobar.");
-  file=null;sync();
- }
- generate.onclick=async()=>{
+ generate.onclick=()=>readSelectedPhoto(remoteVision?"remote":"chrome");
+ localVision.onclick=()=>readSelectedPhoto("chrome");
+ printed.onclick=()=>readSelectedPhoto("printed");
+ async function readSelectedPhoto(reader){
   if(busy||checkingIdentities||validated||!file||!active)return;
-  if(!confirm(rows.length?"La lectura añadirá las filas al listado actual. Verifica posibles duplicidades. ¿Continuar?":"La lista sustituirá los valores del cuadro de edad y sexo. ¿Continuar?"))return;
-  const selected=file,id=++epoch;controller=new AbortController();const signal=controller.signal;busy=true;confirmed.checked=false;sync();status.textContent="Preparando lectura local…";let session,stage="Comprobación";
-  const isCurrent=()=>alive()&&active&&id===epoch&&!signal.aborted;
-  try{
-   if(!modelOptions||!hhLocalAiReady(availability)){
-    let result;
-    try{result=await hhBounded(hhLocalAiProbe(globalThis.LanguageModel),10000,signal,"Comprobación del modelo agotada")}
-    catch(error){if(signal.aborted)throw error;result={availability:"check-failed",options:null}}
-    if(!isCurrent())return;
-    availability=result.availability;modelOptions=result.options;aiStatus.textContent=explainModel();
-    if(!modelOptions){
-     stage="OCR local";status.textContent="Preparando la fotografía para el OCR local…";
-     const photo=await hhBounded(hhPreparePhoto(selected,rotation,{maxEdge:2500,quality:.94}),15000,signal,"Preparación de la imagen agotada");
-     const next=await recognizeAttendanceOcr(photo,signal,text=>{if(isCurrent())status.textContent=text});
-     if(isCurrent())addPhotoRows(next,"El OCR local");
-     return;
-    }
-    if(availability!=="available"&&globalThis.navigator?.userActivation&&!globalThis.navigator.userActivation.isActive){status.textContent="Modelo compatible detectado. Pulsa Procesar lista con IA otra vez para iniciar su descarga.";return}
-   }
+  const remote=reader==="remote",printedList=reader==="printed";
+  const notice=remote?"Se enviará la foto al servicio de IA autorizado para transcribir la lista. ":"";
+  const resultNotice=rows.length?"Las filas se añadirán al borrador actual.":"Las filas quedarán en una tabla editable.";
+  if(!confirm(notice+resultNotice+" ¿Continuar?"))return;
+  const selected=file,id=++epoch;
+  controller=new AbortController();const signal=controller.signal;
+  const current=()=>alive()&&active&&id===epoch&&!signal.aborted;
+  busy=true;confirmed.checked=false;sync();
+  let session,stage="Comprobación de la IA";
+  const preparePhoto=()=>hhBounded(hhPreparePhoto(selected,rotation),15000,signal,"Preparación de la imagen agotada");
+  async function readChrome(){
    const options=modelOptions;stage="Activación del modelo";status.textContent="Activando el modelo local…";
    const opening=globalThis.LanguageModel.create({...options,signal,monitor(m){m.addEventListener("downloadprogress",e=>{if(alive()&&active&&id===epoch){const fraction=Number(e.loaded);status.textContent=Number.isFinite(fraction)&&fraction>=0&&fraction<=1?"Descargando modelo local · "+Math.round(fraction*100)+"%":"Descargando modelo local…";}})}});
    let opened=false;opening.then(v=>{if(!opened&&(signal.aborted||!active||!alive()||id!==epoch))try{v.destroy()}catch{}},()=>{});
    session=await hhBounded(opening,300000,signal,"Activación del modelo agotada");opened=true;
 
-   if(!alive()||!active||id!==epoch||signal.aborted)return;
+   if(!current())return null;
    stage="Preparación de la fotografía";status.textContent="Preparando fotografía…";
-   const prepared=await hhBounded(hhPreparePhoto(selected,rotation),15000,signal,"Preparación de la imagen agotada");
-   if(!alive()||!active||id!==epoch||signal.aborted)return;
+   const prepared=await preparePhoto();
+   if(!current())return null;
    stage="Lectura visual";status.textContent="Analizando la fotografía en este dispositivo…";
-   const useSpanish=options===HH_LOCAL_AI_OPTIONS;
-   const messages=[{role:"user",content:[{type:"text",value:useSpanish?HH_LOCAL_AI_PROMPT:HH_LOCAL_AI_EN_PROMPT},{type:"image",value:prepared}]}];
+   const messages=[{role:"user",content:[{type:"text",value:options===HH_LOCAL_AI_EN?HH_LOCAL_AI_EN_PROMPT:HH_LOCAL_AI_PROMPT},{type:"image",value:prepared}]}];
    let raw,structured=true;
    async function reopen(){
     session.destroy();session=null;
@@ -550,7 +599,7 @@ function nominalListCapture(project,reach,alive){
     structured=false;await reopen();
     raw=await hhBounded(session.prompt(messages,{signal}),120000,signal,"Lectura visual agotada");
    }
-   if(!alive()||!active||id!==epoch||signal.aborted)return;
+   if(!current())return null;
    stage="Validación de respuesta";
    let next;
    try{next=parseLocalVision(raw)}
@@ -558,18 +607,105 @@ function nominalListCapture(project,reach,alive){
     if(!(e instanceof LocalVisionFormatError))throw e;
     status.textContent="La respuesta de Chrome quedó incompleta. Intentando la lectura una vez más…";
     await reopen();
-    if(!alive()||!active||id!==epoch||signal.aborted)return;
-    const instruction=useSpanish?"Responde con un solo objeto JSON completo. Omite comentarios y Markdown.":"Reply with one complete JSON object only. No comments or Markdown.";
+    if(!current())return null;
+    const instruction=options===HH_LOCAL_AI_EN?"Reply with one complete JSON object only. No comments or Markdown.":"Responde con un solo objeto JSON completo. Omite comentarios y Markdown.";
     const retry=[{role:"user",content:[{type:"text",value:instruction+" "+messages[0].content[0].value},messages[0].content[1]]}];
     raw=await hhBounded(session.prompt(retry,structured?{signal,responseConstraint:HH_LOCAL_AI_SCHEMA}:{signal}),90000,signal,"Segundo intento de lectura agotado");
-    if(!alive()||!active||id!==epoch||signal.aborted)return;
+    if(!current())return null;
     next=parseLocalVision(raw);
    }
-   addPhotoRows(next,"La IA visual");
-  }catch(e){if(alive()&&active&&id===epoch){const reasons={NotSupportedError:"La configuración visual de Chrome no está disponible.",NotAllowedError:"Chrome no autorizó activar el modelo. Pulsa Procesar lista otra vez o revisa los permisos del navegador.",QuotaExceededError:"La imagen o la lista supera el contexto del modelo. Intenta una fotografía de menos filas.",InvalidStateError:"El modelo aún no está listo. Intenta nuevamente.",NetworkError:"No se pudo descargar el modelo. Comprueba la conexión.",SyntaxError:"El modelo no devolvió una tabla válida. Intenta con una imagen más nítida.",SecurityError:"Chrome bloqueó la ejecución local.",TimeoutError:"El modelo no respondió dentro del tiempo permitido."};status.textContent=signal.aborted?"Lectura cancelada.":stage+": "+(stage==="OCR local"?"No se pudo terminar la lectura. Intenta otra foto o añade las filas manualmente.":e instanceof LocalVisionFormatError?e.message+" Intenta una foto más nítida o con menos filas.":e instanceof RangeError&&stage==="Validación de respuesta"?e.message:reasons[e.name]||"No se pudo completar esta etapa.")+" La tabla anterior se conserva."}}
-  finally{if(id===epoch)controller?.abort();try{session?.destroy()}catch{}if(id===epoch){busy=false;controller=null;sync();if(alive()&&active)checkModel()}}
- };
- function getRows(){if(checkingIdentities)throw Error("Espera la verificación de los códigos de beneficiario.");if(busy)throw Error("Finaliza o cancela la lectura con IA.");if(!rows.length)return null;if(!validated)throw Error("Valida la lista antes de guardar el reporte.");validateRows();reach.fill(rows,true);const methods=new Set(rows.map(r=>r.source));return {rows:rows.map(r=>({full_name:r.name.trim(),age:r.age,sex:r.sex,participant_code:r.participantCode||null})),method:methods.size>1?"mixed":methods.has("ai_local")?"ai_local":"manual"}}
+   return next;
+  }
+  async function readPrinted(){
+   stage="Preparación de la foto";
+   status.textContent="Preparando la foto de la lista impresa…";
+   const photo=await hhBounded(hhPreparePhoto(selected,rotation,{maxEdge:2500,quality:.94}),15000,signal,"Preparación de imagen agotada");
+   if(!current())return [];
+   stage="Lectura de texto impreso";
+   return recognizeAttendanceOcr(photo,signal,text=>{if(current())status.textContent=text});
+  }
+  async function readRemote(){
+   stage="Preparación de la foto";
+   status.textContent="Preparando la foto…";
+   const photo=await hhBounded(hhPreparePhoto(selected,rotation,{maxEdge:2400,quality:0.89}),15000,signal,"Preparación de imagen agotada");
+   if(!current())return [];
+   if(photo.size>2400000)throw new LocalVisionFormatError("La foto es muy grande. Recorta la imagen a una sola página.");
+   stage="Lectura con IA";
+   status.textContent="Leyendo la lista con IA…";
+   const response=await hhBounded(fetch("/api/leer-asistencia",{
+    method:"POST",headers:{Authorization:"Bearer "+accessToken,"Content-Type":"image/jpeg"},body:photo,
+    cache:"no-store",credentials:"omit",signal,
+   }),85000,signal,"La lectura de IA agotó el tiempo de espera.");
+   const data=await response.json();
+   if(!response.ok){
+    const errors={
+     session:"Tu sesión o perfil no permite leer fotos. Vuelve a iniciar sesión.",
+     image:"Adjunta una foto legible en formato JPEG, PNG o WebP.",
+     image_size:"La foto es muy grande. Recorta la imagen a una sola página.",
+     quota:"Límite de lecturas alcanzado. Espera unos segundos antes de repetir o usa la entrada manual.",
+     capacity:"El servicio de lectura está ocupado. Intenta más tarde.",
+     incomplete:"La lectura quedó incompleta. Divide la lista en fotos de menos filas.",
+     timeout:"La lectura no terminó a tiempo. Prueba con una foto de menos filas.",
+     configuration:"El lector con IA aún no está disponible.",
+     credits:"El lector se quedó sin créditos. Informa a Gerencia.",
+     provider_privacy:"Vercel no habilitó la modalidad privada. Informa a Gerencia.",
+     provider_billing:"Vercel requiere verificar la cuenta de facturación. Informa a Gerencia.",
+    };
+    throw new LocalVisionFormatError(errors[data?.error]??"El servicio de IA no pudo leer la foto. Intenta nuevamente.");
+   }
+   return parseLocalVision(JSON.stringify(data)).map(row=>({...row,source:"ai_remote"}));
+  }
+  try{
+   if(reader==="chrome"&&!modelOptions){
+    const inspection=++probeId;
+    status.textContent="Comprobando el modelo visual de Chrome…";
+    const result=await hhBounded(hhLocalAiProbe(globalThis.LanguageModel),10000,signal,"Tiempo de comprobación agotado");
+    if(!current()||inspection!==probeId)return;
+    availability=result.availability;modelOptions=result.options;aiStatus.textContent=explainModel();
+   }
+   if(reader==="chrome"&&!modelOptions){
+    status.textContent=explainModel()+" La lista anterior se conserva.";
+    return;
+   }
+   if(reader==="chrome"&&availability!=="available"&&navigator.userActivation&&!navigator.userActivation.isActive){
+    status.textContent="Se encontró un modelo compatible. Pulsa Leer con IA de Chrome otra vez para iniciar su descarga.";
+    return;
+   }
+   const next=await (remote?readRemote():printedList?readPrinted():readChrome());
+   if(!current())return;
+   if(!next?.some(row=>row.name)){
+    status.textContent=(remote?"La IA":printedList?"El lector de texto impreso":"La IA de Chrome")+" no reconoció nombres con claridad. Prueba una foto más nítida o añade los nombres manualmente.";
+    return;
+   }
+   if(rows.length+next.length>100){status.textContent="La lista supera 100 filas. La tabla anterior se conserva.";return}
+   rows.push(...next);recalc();render();
+   const review=next.filter(row=>row.aiReview).length;
+   const added=next.length===1?"Se añadió una fila al borrador.":"Se añadieron "+next.length+" filas al borrador.";
+   status.textContent=added+(printedList?" Lectura de texto impreso: coteja los datos con la foto.":
+    (review===1?" Revisa una fila con datos dudosos o incompletos.":review?" Revisa "+review+" filas con datos dudosos o incompletos.":" Compara los datos con la foto antes de aprobar."));
+   file=null;sync();
+  }catch(error){
+   if(alive()&&active&&id===epoch){
+    const reason=signal.aborted?"Lectura cancelada.":
+     remote&&error instanceof LocalVisionFormatError?error.message:
+     remote&&error.name==="TimeoutError"?"La lectura con IA no terminó a tiempo. Prueba con una foto de menos filas.":
+     stage.startsWith("Preparación de la foto")?"No se pudo preparar la foto. Usa una imagen JPEG, PNG o WebP legible.":
+     printedList?"El lector de texto impreso no pudo terminar. Intenta otra foto o añade los nombres manualmente.":
+     remote?"El servicio de lectura con IA no respondió. Puedes volver a intentarlo.":
+     error instanceof LocalVisionFormatError?error.message+" Prueba una foto más nítida o con menos filas.":
+     error instanceof RangeError?error.message:
+     error.name==="NotAllowedError"?"Chrome no autorizó activar el modelo. Pulsa Leer con IA de Chrome otra vez.":
+     error.name==="NotSupportedError"?"Chrome no admite la lectura visual en esta sesión. Usa un perfil de escritorio compatible o añade los nombres manualmente.":
+     error.name==="TimeoutError"?stage+": el modelo de Chrome no respondió a tiempo.":
+     stage+": Chrome no pudo completar la lectura visual. Vuelve a intentarlo o añade los nombres manualmente.";
+    status.textContent=reason+" La tabla anterior se conserva.";
+   }
+  }finally{
+   try{session?.destroy()}catch{}
+   if(id===epoch){controller?.abort();busy=false;controller=null;sync();if(alive()&&active)checkModel()}
+  }
+ }
+ function getRows(){if(checkingIdentities)throw Error("Espera la verificación de los códigos de beneficiario.");if(busy)throw Error("Finaliza o cancela la lectura con IA.");if(!rows.length)return null;if(!validated)throw Error("Valida la lista antes de guardar el reporte.");validateRows();reach.fill(rows,true);const methods=new Set(rows.map(row=>row.source));return {rows:rows.map(r=>({full_name:r.name.trim(),age:r.age,sex:r.sex,participant_code:r.participantCode||null})),method:methods.size>1?"mixed":[...methods][0]}}
  render();sync();checkModel();
  return {box,submit,clear:reset,getRows,showStatus:text=>{status.textContent=text},scopeChanged(){if(checkingIdentities){epoch++;checkingIdentities=false}if(rows.length){recalc();render();status.textContent="Cambió el proyecto, fecha o sesión. Valida la lista nuevamente."}},dispose(){active=false;reset()}};
 }

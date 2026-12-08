@@ -19,7 +19,9 @@ const indicators=block.split("\n").filter(x=>x.trim().startsWith("(")).map(line=
 if(!indicators.length)throw new Error("Empty catalog");
 const list=name=>JSON.parse(source.match(new RegExp("^"+name+" = (\\[.*\\])$","m"))[1]);
 const catalog={title:literal("PROJECT_TITLE"),period:literal("PROJECT_PERIOD"),activityDefinitions:literal("ACTIVITY_DEFINITIONS"),indicators,ages:list("AGES"),communities:list("COMMUNITIES"),activities:JSON.parse(source.split("ACTIVITIES = ")[1].trim().replace(/,\s*}/g,"}")),warning:"Metas de la propuesta consolidada FUNDAINIL–EDUCO."};
-await writeFile(out+"/intelligence/sandbox-data.js","window.HH_SANDBOX_CATALOG="+JSON.stringify(catalog)+";\n");
+const attendanceVision=process.env.HUMANHUB_AI_OCR_ENABLED==="true";
+await writeFile(out+"/intelligence/sandbox-data.js",
+ "window.HH_SANDBOX_CATALOG="+JSON.stringify(catalog)+";\nwindow.HH_ATTENDANCE_VISION="+JSON.stringify(attendanceVision)+";\n");
 for(const [src,dst] of [["index.html","intelligence.html"],["educo.html","mera-legacy.html"],["attendance.html","asistencia.html"]]){
  let html=await readFile("intelligence/"+src,"utf8");
  html=html.replace("</head>",'<script src="/intelligence/sandbox-data.js" defer></script><script src="/intelligence/sandbox.js" defer></script><link rel="stylesheet" href="/intelligence/sandbox.css"></head>');

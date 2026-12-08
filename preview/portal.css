@@ -68,3 +68,143 @@
 .participant-identity .btn { padding:5px 8px; font-size:.8rem; }
 .participant-identity .status, .participant-identity .section-caption { margin:3px 0; overflow-wrap:anywhere; }
 .participant-candidates { display:flex; flex-wrap:wrap; gap:5px; }
+
+.attendance-field-caption { display: none; }
+.attendance-name-input {
+ min-width: 16ch;
+ min-height: 2.8rem;
+ field-sizing: content;
+ line-height: 1.4;
+}
+.attendance-photo-tools {
+ display: flex;
+ justify-content: flex-end;
+ margin: .75rem 0;
+}
+.attendance-photo-tools[hidden] { display: none; }
+.attendance-photo-dialog {
+ width: min(1050px, calc(100vw - 32px));
+ height: min(900px, calc(100dvh - 32px));
+ max-width: none;
+ max-height: none;
+ padding: 0;
+ border: 1px solid var(--border);
+ border-radius: 12px;
+ color: #13243a;
+ background: white;
+}
+.attendance-photo-dialog[open] {
+ display: flex;
+ flex-direction: column;
+}
+.attendance-photo-dialog::backdrop { background: #0c1a2bd4; }
+.attendance-photo-header {
+ display: flex;
+ justify-content: space-between;
+ align-items: center;
+ gap: .75rem;
+ padding: .6rem max(.7rem, env(safe-area-inset-right)) .6rem max(.7rem, env(safe-area-inset-left));
+}
+.attendance-photo-header h3 {
+ margin: 0;
+ font-size: 1rem;
+}
+.attendance-photo-controls {
+ display: flex;
+ justify-content: center;
+ align-items: center;
+ gap: .4rem;
+ padding: 0 .7rem .6rem;
+}
+.attendance-photo-controls .btn, .attendance-photo-header .btn { min-height: 44px; }
+.attendance-photo-controls .btn { min-width: 44px; }
+.attendance-photo-controls output {
+ min-width: 3.4rem;
+ text-align: center;
+ font-weight: 650;
+ font-variant-numeric: tabular-nums;
+}
+.attendance-photo-scroll {
+ flex: 1;
+ min-height: 0;
+ overflow: auto;
+ overscroll-behavior: contain;
+ background: #e8eef5;
+}
+.attendance-photo-scroll img {
+ display: block;
+ width: 100%;
+ max-width: none;
+ height: auto;
+}
+body:has(.attendance-photo-dialog[open]) { overflow: hidden; }
+@media (max-width: 760px) {
+ .attendance-capture { padding: .75rem; }
+ .attendance-photo-tools {
+  position: sticky;
+  top: env(safe-area-inset-top, 0px);
+  z-index: 2;
+  justify-content: flex-start;
+  padding: .4rem 0;
+  background: white;
+  border-bottom: 1px solid var(--border);
+ }
+ .attendance-photo-tools .btn { min-height: 44px; }
+ .attendance-photo-dialog {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+ }
+ .attendance-list { overflow: visible; }
+ .attendance-list table, .attendance-list tbody { display: block; }
+ .attendance-list thead {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+ }
+ .attendance-list tbody tr {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-areas: "number remove" "name name" "age sex" "code code" "review review";
+  align-items: start;
+  gap: .5rem;
+  padding: .75rem;
+  margin: 0 0 .65rem;
+  border: 1px solid var(--border);
+  border-radius: .65rem;
+ }
+ .attendance-list tbody td {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+ }
+ .attendance-cell-number { grid-area: number; font-weight: 750; align-self: center; }
+ .attendance-cell-name { grid-area: name; }
+ .attendance-cell-age { grid-area: age; }
+ .attendance-cell-sex { grid-area: sex; }
+ .attendance-cell-code { grid-area: code; }
+ .attendance-cell-review { grid-area: review; color: #4e657f; }
+ .attendance-cell-remove { grid-area: remove; justify-self: end; }
+ .attendance-cell-remove .btn { min-width: 44px; min-height: 44px; font-size: 1.1rem; padding: 0; }
+ .attendance-field-caption { display: block; margin-bottom: .3rem; font-weight: 700; }
+ .attendance-list :is(input, select, textarea) { font-size: 16px; }
+ .attendance-list :is(input, select, textarea, button) { scroll-margin-top: 4.4rem; }
+ .attendance-list .attendance-name-input {
+  display: block;
+  min-width: 0;
+  min-height: calc(3 * 1.4em + 22px);
+  overflow-wrap: anywhere;
+ }
+ .attendance-list .participant-identity { min-width: 0; }
+ @supports (field-sizing: content) {
+  .attendance-list .attendance-name-input { min-height: 44px; resize: none; }
+ }
+}
