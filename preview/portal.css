@@ -208,3 +208,7 @@ body:has(.attendance-photo-dialog[open]) { overflow: hidden; }
   .attendance-list .attendance-name-input { min-height: 44px; resize: none; }
  }
 }
+
+.account-login-alias > summary { cursor:pointer; font-weight:750; color:var(--navy); }
+.account-login-alias > p { margin:.75rem 0; }
+.account-login-alias form { max-width:32rem; }

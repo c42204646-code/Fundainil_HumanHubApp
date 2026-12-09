@@ -23,13 +23,71 @@ async function api(path,method="GET",payload,token=accessToken){
  }
  return res.status===204?null:await res.json();
 }
+const loginAliasPanel=node("details",null,"card account-login-alias");
+const loginAliasForm=node("form");
+const loginAliasField=fieldControl("Nombre de usuario","text");
+const loginAliasStatus=node("p",null,"status");
+const loginAliasSave=node("button","Guardar nombre de usuario","btn");
+const loginAliasPattern=/^[a-z0-9][a-z0-9._-]{2,30}[a-z0-9]$/;
+let loginAliasLoaded=false,loginAliasLoading=false;
+loginAliasPanel.hidden=true;
+loginAliasSave.type="submit";loginAliasSave.disabled=true;
+loginAliasField.e.required=true;loginAliasField.e.disabled=true;loginAliasField.e.maxLength=32;loginAliasField.e.autocomplete="off";
+loginAliasField.e.autocapitalize="none";loginAliasField.e.spellcheck=false;loginAliasField.e.placeholder="maria.perez";
+loginAliasStatus.setAttribute("role","status");
+const loginAliasActions=node("div",null,"actions");loginAliasActions.append(loginAliasSave);
+loginAliasForm.append(loginAliasField.l,loginAliasActions,loginAliasStatus);
+loginAliasPanel.append(node("summary","Editar nombre de usuario"),
+ node("p","Elige un usuario de 4 a 32 caracteres con letras sin tilde, números, punto, guion o guion bajo. Empieza y termina con una letra o un número. Tu código HH y tu clave te siguen dando acceso.","section-caption"),
+ loginAliasForm);
+$("workspace").querySelector(".page-heading").after(loginAliasPanel);
+function resetLoginAlias(){
+ loginAliasPanel.open=false;loginAliasPanel.hidden=true;loginAliasLoaded=false;loginAliasLoading=false;
+ loginAliasField.e.value="";loginAliasField.e.disabled=true;loginAliasSave.disabled=true;loginAliasStatus.textContent="";
+}
+loginAliasPanel.ontoggle=async()=>{
+ if(!loginAliasPanel.open||loginAliasLoaded||loginAliasLoading||!accessToken)return;
+ const epoch=authEpoch;
+ loginAliasLoading=true;loginAliasStatus.textContent="Cargando nombre de usuario…";
+ try{
+  const saved=await api("/rest/v1/rpc/hh_my_login_alias","POST",{p_alias:null});
+  if(epoch!==authEpoch)return;
+  loginAliasField.e.value=saved??"";loginAliasLoaded=true;loginAliasSave.disabled=false;
+  loginAliasStatus.textContent="";
+ }catch{
+  if(epoch===authEpoch)loginAliasStatus.textContent="No se pudo consultar el usuario. Cierra y vuelve a abrir esta sección.";
+ }finally{if(epoch===authEpoch){loginAliasLoading=false;loginAliasField.e.disabled=!loginAliasLoaded}}
+};
+loginAliasForm.onsubmit=async event=>{
+ event.preventDefault();
+ if(!accessToken||!loginAliasLoaded||loginAliasSave.disabled)return;
+ const alias=loginAliasField.e.value.trim().toLowerCase();
+ if(!loginAliasPattern.test(alias)||alias.startsWith("hh-")){
+  loginAliasStatus.textContent="Revisa el formato del usuario. El prefijo HH- está reservado para los códigos de acceso.";
+  return;
+ }
+ const epoch=authEpoch;
+ loginAliasSave.disabled=true;loginAliasField.e.disabled=true;
+ loginAliasStatus.textContent="Guardando nombre de usuario…";
+ try{
+  const saved=await api("/rest/v1/rpc/hh_my_login_alias","POST",{p_alias:alias});
+  if(epoch!==authEpoch)return;
+  loginAliasField.e.value=saved;
+  loginAliasStatus.textContent="Ya puedes iniciar sesión como "+saved+".";
+ }catch(error){
+  if(epoch===authEpoch)loginAliasStatus.textContent=error.code==="23505"?"Ese nombre de usuario ya está en uso. Elige otro.":"No se pudo guardar el usuario. Intenta de nuevo.";
+ }finally{if(epoch===authEpoch){loginAliasSave.disabled=false;loginAliasField.e.disabled=false}}
+};
+
 function reset(text){
+ resetLoginAlias();
  authEpoch++;panelEpoch++;closeActiveModule();$("workspace").classList.remove("module-active");phaseRegistry=[];accessToken=null;projects=[];currentLogin="";clearTimeout(expiryTimer);
  if($("pilot-panel"))$("pilot-panel").replaceChildren();$("staff-panel").replaceChildren();$("staff-panel").hidden=true;$("enrollment").hidden=true;$("signup-password").value="";$("signup-submit").disabled=false;$("workspace").hidden=true;$("signin").hidden=false;$("projects").replaceChildren();$("catalog-content").replaceChildren();$("catalog").hidden=true;$("password").value="";$("login").disabled=false;
  message(text??"");
 }
 function renderProjects(){
  const container=$("projects");container.replaceChildren();
+ loginAliasPanel.hidden=!projects.some(p=>p.project_code==="EDUCO-SANDBOX");
  for(const p of projects){
   const box=node("section",null,"card institutional-project");const welcome=node("div",null,"welcome");const logo=node("img",null,"educo-logo");logo.src="/intelligence/educo-logo.svg";logo.alt="Educo";welcome.append(logo,node("h1","¿Qué deseas realizar?"),node("p",projectCatalog.title));box.append(welcome,node("p","Rol asignado: "+({field:"Campo",coordinator:"Coordinación",monitoring:"MERA",manager:"Gerencia",director:"Dirección",auditor:"Auditoría"}[p.member_role]??"No reconocido")));
   const grid=node("div",null,"project-grid");
@@ -1062,10 +1120,13 @@ async function loginAccount(login,password){
  const epoch=++authEpoch;$("login").disabled=true;message("Verificando credenciales…");
  const email=loginAlias(login.trim());
  try{
-  const data=await api("/auth/v1/token?grant_type=password","POST",{email,password},null);
+  const byAlias=!email.includes("@");
+  const data=byAlias
+   ?await api("/functions/v1/humanhub-alias-login","POST",{alias:email,password},null)
+   :await api("/auth/v1/token?grant_type=password","POST",{email,password},null);
   if(epoch!==authEpoch)return false;
   if(typeof data.access_token!=="string"||!data.access_token)throw Error("Invalid token");
-  accessToken=data.access_token;currentLogin=displayLogin(email);
+  accessToken=data.access_token;currentLogin=displayLogin(data.user?.email??email);
   const rows=await api("/rest/v1/rpc/hh_my_access","POST",{});
   if(epoch!==authEpoch)return false;
   if(!Array.isArray(rows))throw Error("Invalid access result");
@@ -1073,7 +1134,7 @@ async function loginAccount(login,password){
   $("signin").hidden=true;$("enrollment").hidden=true;$("workspace").hidden=false;renderProjects();message(rows.length?"Sesión autenticada.":"Cuenta autenticada. Activando tu perfil.");await renderStaff(data.user?.user_metadata??{});if(epoch!==authEpoch)return false;
   const requested=({campo:"field",coordinacion:"coord",mera:"mera"})[location.pathname.split("/").filter(Boolean).pop()];if(requested){const p=projects.find(x=>x.project_code==="EDUCO-SANDBOX"&&({field:x.field_access,coord:x.coord_access,mera:x.mera_access}[requested]));if(p)await openPilot(p.project_id,requested);else message("Tu cuenta no tiene permiso para este módulo.")}
   const duration=Math.min(15*60,Math.max(1,Number(data.expires_in)||60));expiryTimer=setTimeout(()=>reset("La sesión ha expirado. Vuelve a ingresar."),duration*1000);return true;
- }catch{if(epoch===authEpoch)reset("No se pudo iniciar sesión. Verifica tu usuario y clave.");return false}
+ }catch(error){if(epoch===authEpoch)reset(error.status===429?"Demasiados intentos. Espera un momento antes de volver a ingresar.":"No se pudo iniciar sesión. Verifica tu usuario y clave.");return false}
 }
 $("login-form").addEventListener("submit",async e=>{e.preventDefault();const login=$("email").value.trim(),pass=$("password").value;$("password").value="";await loginAccount(login,pass)});
 $("show-signup").onclick=()=>{$("enrollment").hidden=false;$("signin").hidden=true;message("");$("signup-submit").disabled=!inviteToken;$("invite-help").hidden=!!inviteToken;$("signup-first").focus()};
@@ -1096,7 +1157,7 @@ $("signup-form").addEventListener("submit",async e=>{
 });
 $("forgot-password").onclick=async()=>{
  const email=$("email").value.trim(),btn=$("forgot-password");
- if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.toLowerCase().endsWith("@humanhub.invalid")){message("Introduce el correo real de tu cuenta anterior. Las cuentas con código HH requieren asistencia de gerencia.");return}
+ if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.toLowerCase().endsWith("@humanhub.invalid")){message("Para recuperar tu cuenta por correo, escribe el correo registrado. Si tu cuenta se creó con código HH, solicita ayuda a gerencia.");return}
  btn.disabled=true;try{await api("/auth/v1/recover?redirect_to="+encodeURIComponent("https://humanhub-sandbox.vercel.app/acceso"),"POST",{email},null);message("Si la cuenta puede recibir correo, revisa tu bandeja de entrada y spam para restablecer la contraseña.")}catch{message("No se pudo solicitar el correo de recuperación. Revisa la configuración de correo de Supabase.")}finally{btn.disabled=false}
 };
 $("recovery-form").addEventListener("submit",async e=>{
