@@ -1,17 +1,19 @@
 name: HumanHub validation
 on:
   pull_request:
-    branches: [main]
+    branches: [main, develop/humanhub-v2]
   push:
-    branches: [develop/humanhub-v2]
+    branches: [main, develop/humanhub-v2]
 permissions:
   contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
       - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-spa tesseract-ocr-eng
@@ -26,6 +28,7 @@ jobs:
       - run: node --check intelligence/attendance.js
 
       - run: node --check preview/sandbox.js
+      - run: npm ci --no-audit --no-fund --ignore-scripts
       - run: node scripts/build-sandbox.mjs
 
       - run: node --check preview/portal.js
@@ -33,3 +36,37 @@ jobs:
 
       - run: node --check preview/access.js
       - run: test -f sandbox-dist/acceso.html && test -f sandbox-dist/intelligence/access.js
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Static analysis and secret detection
+        run: |
+          report="$RUNNER_TEMP/semgrep.json"
+          scan_status=0
+          pipx run --spec 'semgrep==1.189.0' semgrep scan --metrics=off --disable-version-check --config p/owasp-top-ten --config p/secrets --strict --error --json --output "$report" || scan_status=$?
+          python - "$report" <<'PYTHON'
+          import json
+          import sys
+          from pathlib import Path
+
+          report = Path(sys.argv[1])
+          if report.is_file():
+              result = json.loads(report.read_bytes())
+              for finding in result["results"]:
+                  print(f'{finding["path"]}:{finding["start"]["line"]} {finding["check_id"]}')
+              print(f'{len(result["results"])} findings, {len(result["errors"])} scan errors')
+          PYTHON
+          exit "$scan_status"
+      - name: Audit Python dependencies
+        if: ${{ !cancelled() }}
+        run: pipx run --spec 'pip-audit==2.10.1' pip-audit -r requirements.txt
+      - name: Audit locked npm dependencies
+        if: ${{ !cancelled() }}
+        run: npm audit --omit=dev --audit-level=moderate

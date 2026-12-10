@@ -1,0 +1,11 @@
+{
+  "name": "humanhub-fundainil-educo",
+  "private": true,
+  "dependencies": {
+    "@tesseract.js-data/spa": "1.0.0",
+    "@vercel/oidc": "5.0.2",
+    "jspdf": "4.2.1",
+    "tesseract.js": "6.0.1",
+    "tesseract.js-core": "6.1.2"
+  }
+}
