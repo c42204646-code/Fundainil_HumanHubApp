@@ -9,3 +9,5 @@ __pycache__/
 .venv/
 
 sandbox-dist/
+
+node_modules/
