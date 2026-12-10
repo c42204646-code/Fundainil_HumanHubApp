@@ -1,0 +1,31 @@
+do $test$
+declare a uuid:=gen_random_uuid(); f uuid:=gen_random_uuid(); p uuid; t text; t2 text; r record;
+begin begin
+ select id into strict p from humanhub.projects where code='EDUCO-SANDBOX';
+ insert into auth.users(id,email,email_confirmed_at) values(a,'invite-manager@example.invalid',now()),(f,'hh-aabbccddeeff@humanhub.invalid',now());
+ insert into humanhub.memberships(project_id,user_id,role) values(p,a,'manager');
+ perform set_config('request.jwt.claim.sub',f::text,true);perform set_config('request.jwt.claims',jsonb_build_object('sub',f,'role','authenticated')::text,true);
+ execute 'set local role authenticated';
+ begin perform public.hh_issue_staff_invite(p);raise exception 'nonmanager issued invite' using errcode='P7702';exception when raise_exception then null;end;
+ execute 'reset role';
+ perform set_config('request.jwt.claim.sub',a::text,true);perform set_config('request.jwt.claims',jsonb_build_object('sub',a,'role','authenticated')::text,true);
+ execute 'set local role authenticated';
+ t:=public.hh_issue_staff_invite(p);t2:=public.hh_issue_staff_invite(p);
+ if length(t2)<>64 or t=t2 then raise exception 'invalid token';end if;
+ execute 'reset role';
+ execute 'set local role service_role';
+ if public.hh_consume_staff_invite(t) then raise exception 'revoked invitation accepted';end if;
+ if not public.hh_consume_staff_invite(t2) then raise exception 'valid invitation rejected';end if;
+ execute 'reset role';
+ if (select remaining from humanhub.staff_invites where token_hash=extensions.digest(t2,'sha256'))<>19 then raise exception 'count not decremented';end if;
+ perform set_config('request.jwt.claim.sub',f::text,true);perform set_config('request.jwt.claims',jsonb_build_object('sub',f,'role','authenticated')::text,true);
+ execute 'set local role authenticated';
+ if has_function_privilege(current_user,'public.hh_consume_staff_invite(text)','EXECUTE') then raise exception 'client can consume invites';end if;
+ perform public.hh_request_staff_access('Fixture Staff','Docente','Docente');
+ select * into strict r from public.hh_my_access();
+ if r.member_role<>'field' or r.coord_access or r.mera_access then raise exception 'invalid enrollment role';end if;
+ execute 'reset role';
+ raise exception 'rollback fixture' using errcode='P7701';
+ exception when sqlstate 'P7701' then null;end;
+end $test$;
+select 'PASS: manager-only invitation, replacement revocation, limited uses, server-only consumption, internal username field access' as result;
